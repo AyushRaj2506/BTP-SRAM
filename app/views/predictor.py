@@ -10,15 +10,16 @@ import streamlit as st
 from app.data_engine import (
     PAPER_MODELS,
     RATIO_INPUTS,
+    RAW_FEATURES_DEV,
     RAW_INPUTS,
     compute_normalized_from_raw,
     compute_sample_shap,
+    find_tricky_corner_sample,
     get_corner_references,
     get_full_model,
     get_heldout_corner_model,
-    get_saved_dev_models,
+    get_saved_dev_model,
     load_dataset,
-    run_loco_matrix,
 )
 from app.schematic import render_sram_schematic_svg
 from app.theme import FAULT_COLORS, FAULT_LABELS, FAULT_SHORT, render_html, render_page_header, style_plotly
@@ -68,7 +69,6 @@ def render() -> None:
         if model_source == "Paper Benchmark Classifiers":
             model_name = st.selectbox("Classifier", options=PAPER_MODELS, index=0)
         else:
-            dev_models = get_saved_dev_models()
             dev_family = st.selectbox(
                 "Saved Model Family",
                 options=["randomforest", "histgradientboosting", "logisticregression", "linearsvm"],
@@ -93,17 +93,12 @@ def render() -> None:
         btn_col1, btn_col2 = st.columns([1.2, 2.8])
         with btn_col1:
             if st.button("Load Tricky Corner Case (Raw Fails, Norm Succeeds)", width="stretch"):
-                loco_res = run_loco_matrix("Random Forest")
-                raw_pred = loco_res["raw"]["predictions"]
-                inv_pred = loco_res["invariant"]["predictions"]
-                interesting = raw_pred[(raw_pred["correct"] == 0) & (inv_pred["correct"] == 1)]
-                if len(interesting) > 0:
-                    pick = interesting.iloc[0]
-                    full_row = df[df["sample_id"] == pick["sample_id"]].iloc[0]
-                    st.session_state["pred_selected_corner"] = str(full_row["corner_id"])
-                    st.session_state["pred_selected_sample_id"] = str(full_row["sample_id"])
-                    _load_preset_into_state(full_row)
-                    st.rerun()
+                tricky_id = find_tricky_corner_sample()
+                full_row = df[df["sample_id"] == tricky_id].iloc[0]
+                st.session_state["pred_selected_corner"] = str(full_row["corner_id"])
+                st.session_state["pred_selected_sample_id"] = str(full_row["sample_id"])
+                _load_preset_into_state(full_row)
+                st.rerun()
         with btn_col2:
             st.caption(
                 "Select any of the 45 PVT corners and 30 fault configurations below to pre-load exact SPICE "
@@ -197,7 +192,8 @@ def render() -> None:
         }
 
         norm_dict = compute_normalized_from_raw(raw_dict, corner_ref)
-        raw_vec = np.array([raw_dict[c] for c in RAW_INPUTS], dtype=float)
+        raw_cols_active = RAW_INPUTS if model_source == "Paper Benchmark Classifiers" else RAW_FEATURES_DEV
+        raw_vec = np.array([raw_dict[c] for c in raw_cols_active], dtype=float)
         inv_vec = np.array([norm_dict[c] for c in RATIO_INPUTS], dtype=float)
 
         # Predict with Raw and Reference-Normalized models
@@ -205,21 +201,24 @@ def render() -> None:
             heldout = selected_corner if eval_mode.startswith("Zero-Leakage") else None
             clf_raw = get_heldout_corner_model(model_name, "raw", heldout) if heldout else get_full_model(model_name, "raw")
             clf_inv = get_heldout_corner_model(model_name, "invariant", heldout) if heldout else get_full_model(model_name, "invariant")
+            raw_input_obj = raw_vec.reshape(1, -1)
+            inv_input_obj = inv_vec.reshape(1, -1)
             model_caption = f"{model_name} · {'LOCO (44-corner fit)' if heldout else 'Full 45-corner fit'}"
         else:
-            dev_models = get_saved_dev_models()
             proto_suffix = "leaveonecorner" if eval_mode.startswith("Zero-Leakage") else "standard"
-            clf_raw = dev_models.get(f"{model_name}_raw_{proto_suffix}")
-            clf_inv = dev_models.get(f"{model_name}_invariant_{proto_suffix}")
+            clf_raw = get_saved_dev_model(f"{model_name}_raw_{proto_suffix}")
+            clf_inv = get_saved_dev_model(f"{model_name}_invariant_{proto_suffix}")
             if clf_raw is None or clf_inv is None:
                 st.error("Matching pickle not found in models/.")
                 return
+            raw_input_obj = pd.DataFrame([raw_vec], columns=raw_cols_active)
+            inv_input_obj = pd.DataFrame([inv_vec], columns=RATIO_INPUTS)
             model_caption = f"Saved pickle: {model_name}_*_{proto_suffix}.pkl"
 
-        pred_raw = int(clf_raw.predict(raw_vec.reshape(1, -1))[0])
-        pred_inv = int(clf_inv.predict(inv_vec.reshape(1, -1))[0])
-        prob_raw = clf_raw.predict_proba(raw_vec.reshape(1, -1))[0] if hasattr(clf_raw, "predict_proba") else np.eye(5)[pred_raw]
-        prob_inv = clf_inv.predict_proba(inv_vec.reshape(1, -1))[0] if hasattr(clf_inv, "predict_proba") else np.eye(5)[pred_inv]
+        pred_raw = int(clf_raw.predict(raw_input_obj)[0])
+        pred_inv = int(clf_inv.predict(inv_input_obj)[0])
+        prob_raw = clf_raw.predict_proba(raw_input_obj)[0] if hasattr(clf_raw, "predict_proba") else np.eye(5)[pred_raw]
+        prob_inv = clf_inv.predict_proba(inv_input_obj)[0] if hasattr(clf_inv, "predict_proba") else np.eye(5)[pred_inv]
 
         truth_cls = int(preset_row["fault_class"])
         truth_note = f"Preset Ground Truth: {FAULT_LABELS[truth_cls]}"
@@ -236,7 +235,7 @@ def render() -> None:
                 f"""
                 <div class="diag-card" style="border-left-color:{c_raw};">
                     <div class="diag-badge" style="background:rgba(245,158,11,0.12); color:#F59E0B; border:1px solid #F59E0B;">
-                        Raw Feature Model (15 Inputs)
+                        Raw Feature Model ({len(raw_cols_active)} Inputs)
                     </div>
                     <div class="diag-pred">{FAULT_LABELS[pred_raw]}</div>
                     <div class="diag-meta">Confidence: {prob_raw[pred_raw]*100:.1f}% · {match_raw}</div>
@@ -332,7 +331,7 @@ def render() -> None:
         st.markdown(
             "Upload a CSV containing either the **12 reference-normalized features** (`"
             + "`, `".join(RATIO_INPUTS)
-            + "`) or the **15 raw measurements** (`"
+            + "`) or the **12 raw measurements** (`"
             + "`, `".join(RAW_INPUTS)
             + "`)."
         )

@@ -102,7 +102,7 @@ def inject_css() -> None:
         }
 
         .lab-title {
-            font-size: 1.85rem;
+            font-size: clamp(1.35rem, 2.2vw, 1.85rem);
             font-weight: 700;
             letter-spacing: -0.02em;
             color: #E6EDF3;
@@ -118,10 +118,17 @@ def inject_css() -> None:
             line-height: 1.55;
         }
 
+        /* Prevent KaTeX equations from clipping on narrow screens */
+        .katex-display {
+            overflow-x: auto;
+            overflow-y: hidden;
+            padding-bottom: 4px;
+        }
+
         /* KPI cards */
         .kpi-grid {
             display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+            grid-template-columns: repeat(4, minmax(0, 1fr));
             gap: 0.85rem;
             margin-bottom: 1.4rem;
         }
@@ -229,9 +236,37 @@ def inject_css() -> None:
         /* Clean pipeline step strip */
         .pipeline-strip {
             display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+            grid-template-columns: repeat(4, minmax(0, 1fr));
             gap: 0.75rem;
             margin: 0.75rem 0 1.25rem 0;
+        }
+
+        @media (max-width: 1120px) {
+            .kpi-grid, .pipeline-strip {
+                grid-template-columns: repeat(2, minmax(0, 1fr));
+            }
+            [data-testid="stHorizontalBlock"] {
+                flex-wrap: wrap !important;
+                gap: 1rem !important;
+            }
+            [data-testid="stHorizontalBlock"] > [data-testid="stColumn"] {
+                min-width: min(100%, 340px) !important;
+                flex: 1 1 340px !important;
+            }
+            .block-container {
+                padding-left: 1.1rem;
+                padding-right: 1.1rem;
+            }
+        }
+
+        @media (max-width: 640px) {
+            .kpi-grid, .pipeline-strip {
+                grid-template-columns: 1fr;
+            }
+            .block-container {
+                padding-left: 0.75rem;
+                padding-right: 0.75rem;
+            }
         }
 
         .pipeline-step {

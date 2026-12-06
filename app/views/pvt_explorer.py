@@ -12,17 +12,17 @@ from app.data_engine import PAPER_MODELS, load_reports, run_loco_matrix
 from app.theme import FAULT_SHORT, render_kpi_row, render_page_header, style_plotly
 
 
-def _build_3process_heatmap(corner_df: pd.DataFrame, title: str) -> go.Figure:
-    processes = ["TT", "FF", "SS"]
+def _build_3process_heatmap(corner_df: pd.DataFrame, title: str, process_filter: str = "ALL") -> go.Figure:
+    processes = ["TT", "FF", "SS"] if process_filter == "ALL" else [process_filter]
     vdds = sorted(corner_df["vdd_v"].unique())
     temps = sorted(corner_df["temperature_c"].unique())
 
     fig = make_subplots(
         rows=1,
-        cols=3,
+        cols=len(processes),
         subplot_titles=[f"Process: {p}" for p in processes],
         shared_yaxes=True,
-        horizontal_spacing=0.06,
+        horizontal_spacing=0.045,
     )
 
     for idx, proc in enumerate(processes, start=1):
@@ -37,7 +37,7 @@ def _build_3process_heatmap(corner_df: pd.DataFrame, title: str) -> go.Figure:
                 y=[f"{int(t)}°C" for t in temps],
                 text=text,
                 texttemplate="%{text}",
-                textfont=dict(size=10, color="#F8FAFC", family="IBM Plex Mono, monospace"),
+                textfont=dict(size=9.5 if len(processes) == 3 else 11.5, color="#F8FAFC", family="IBM Plex Mono, monospace"),
                 zmin=35,
                 zmax=100,
                 xgap=2,
@@ -48,8 +48,8 @@ def _build_3process_heatmap(corner_df: pd.DataFrame, title: str) -> go.Figure:
                     [0.78, "#0369A1"],
                     [1.0, "#047857"],
                 ],
-                showscale=(idx == 3),
-                colorbar=dict(title="Acc %", ticksuffix="%") if idx == 3 else None,
+                showscale=(idx == len(processes)),
+                colorbar=dict(title="Acc %", ticksuffix="%") if idx == len(processes) else None,
                 hovertemplate=f"<b>{proc}</b><br>VDD: %{{x}}<br>Temp: %{{y}}<br>Accuracy: %{{z:.2f}}%<extra></extra>",
             ),
             row=1,
@@ -115,12 +115,18 @@ def render() -> None:
     )
 
     with tab_heat:
+        proc_view = st.segmented_control(
+            "Heatmap Scope",
+            options=["ALL", "TT", "FF", "SS"],
+            format_func=lambda x: "All 3 Processes (45 Corners)" if x == "ALL" else f"Focus: {x} (15 Corners)",
+            default="ALL",
+        ) or "ALL"
         st.plotly_chart(
-            _build_3process_heatmap(inv_res["corner_accuracy"], f"{model_name} · Reference-Normalized LOCO Accuracy (%)"),
+            _build_3process_heatmap(inv_res["corner_accuracy"], f"{model_name} · Reference-Normalized LOCO Accuracy (%)", proc_view),
             width="stretch",
         )
         st.plotly_chart(
-            _build_3process_heatmap(raw_res["corner_accuracy"], f"{model_name} · Raw Features LOCO Accuracy (%)"),
+            _build_3process_heatmap(raw_res["corner_accuracy"], f"{model_name} · Raw Features LOCO Accuracy (%)", proc_view),
             width="stretch",
         )
 

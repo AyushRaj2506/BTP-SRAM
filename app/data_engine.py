@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import os
 import warnings
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -13,7 +15,7 @@ import pandas as pd
 import shap
 import streamlit as st
 from sklearn.ensemble import HistGradientBoostingClassifier, RandomForestClassifier
-from sklearn.exceptions import ConvergenceWarning
+from sklearn.exceptions import ConvergenceWarning, InconsistentVersionWarning
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import accuracy_score, balanced_accuracy_score, confusion_matrix, f1_score
 from sklearn.pipeline import make_pipeline
@@ -36,6 +38,23 @@ BASE_FEATURE_PAIRS = [
 
 FLAGS = ["hold_pass", "write_pass", "read_stable_pass", "is_bistable"]
 RAW_INPUTS = [r for r, _ in BASE_FEATURE_PAIRS] + ["i_write_peak_mA", "t_sense_ps", "v_bump_mV"] + FLAGS
+RAW_FEATURES_DEV = [
+    "i_ddq_uA",
+    "t_write_ps",
+    "i_write_peak_mA",
+    "dv_bl_strobe_mV",
+    "t_sense_ps",
+    "v_bump_mV",
+    "hold_pass",
+    "write_pass",
+    "read_stable_pass",
+    "snm_hold_v",
+    "snm_read_v",
+    "snm_asym_hold_v",
+    "snm_asym_read_v",
+    "snm_drop_v",
+    "is_bistable",
+]
 RATIO_INPUTS = [n for _, n in BASE_FEATURE_PAIRS] + [
     "read_write_delay_ratio",
     "snm_ratio",
@@ -169,13 +188,14 @@ def get_heldout_corner_model(model_name: str, feature_mode: str, heldout_corner:
 
 
 @st.cache_resource(show_spinner=False)
-def get_saved_dev_models() -> dict[str, Any]:
-    """Load pre-trained joblib artifacts from models/ if present."""
-    loaded = {}
-    if MODELS_DIR.exists():
-        for p in sorted(MODELS_DIR.glob("*.pkl")):
-            loaded[p.stem] = joblib.load(p)
-    return loaded
+def get_saved_dev_model(stem: str) -> Any | None:
+    """Lazy-load a single pre-trained joblib artifact from models/."""
+    path = MODELS_DIR / f"{stem}.pkl"
+    if not path.exists():
+        return None
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", InconsistentVersionWarning)
+        return joblib.load(path)
 
 
 @st.cache_data(show_spinner=False)
@@ -183,22 +203,29 @@ def run_loco_matrix(model_name: str) -> dict[str, Any]:
     """Compute exact 45-fold LOCO predictions for both raw and normalized feature sets."""
     df = load_dataset()
     corners = df["corner_id"].to_numpy()
+    unique_corners = np.unique(corners)
     actual = df["fault_class"].to_numpy()
 
+    def _run_fold(X: np.ndarray, corner: str):
+        mask = corners == corner
+        clf = _make_paper_classifier(model_name)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", ConvergenceWarning)
+            clf.fit(X[~mask], actual[~mask])
+        p = clf.predict(X[mask])
+        pr = clf.predict_proba(X[mask]) if hasattr(clf, "predict_proba") else np.eye(5)[p]
+        return mask, p, pr
+
     results: dict[str, Any] = {}
+    max_workers = min(4, os.cpu_count() or 1)
     for mode, cols in [("raw", RAW_INPUTS), ("invariant", RATIO_INPUTS)]:
         X = df[cols].to_numpy()
         preds = np.empty_like(actual)
         probs = np.zeros((len(df), 5), dtype=float)
-        for corner in np.unique(corners):
-            mask = corners == corner
-            clf = _make_paper_classifier(model_name)
-            with warnings.catch_warnings():
-                warnings.simplefilter("ignore", ConvergenceWarning)
-                clf.fit(X[~mask], actual[~mask])
-            preds[mask] = clf.predict(X[mask])
-            if hasattr(clf, "predict_proba"):
-                probs[mask] = clf.predict_proba(X[mask])
+        with ThreadPoolExecutor(max_workers=max_workers) as pool:
+            for mask, p, pr in pool.map(lambda c: _run_fold(X, c), unique_corners):
+                preds[mask] = p
+                probs[mask] = pr
 
         out_df = df[
             [
@@ -236,6 +263,41 @@ def run_loco_matrix(model_name: str) -> dict[str, Any]:
     return results
 
 
+@st.cache_resource(show_spinner=False)
+def get_tree_explainer(model_name: str, feature_mode: str, heldout_corner: str | None = None):
+    """Cache TreeExplainer per model configuration so interactive clicks stay sub-10ms."""
+    clf = (
+        get_heldout_corner_model(model_name, feature_mode, heldout_corner)
+        if heldout_corner
+        else get_full_model(model_name, feature_mode)
+    )
+    return shap.TreeExplainer(clf)
+
+
+@st.cache_data(show_spinner=False)
+def find_tricky_corner_sample() -> str:
+    """Quickly find a real OOD sample where Raw LOCO RF fails and Normalized LOCO RF succeeds."""
+    df = load_dataset()
+    # Check extreme corners first so we typically succeed in 1-2 folds instead of 45
+    priority = [c for c in sorted(df["corner_id"].unique()) if "125C_0P9V" in c or "C_-40C_0P9V" in c]
+    candidates = priority + [c for c in sorted(df["corner_id"].unique()) if c not in priority]
+    for corner in candidates:
+        train = df[df["corner_id"] != corner]
+        test = df[df["corner_id"] == corner]
+        y_tr = train["fault_class"].to_numpy()
+        y_te = test["fault_class"].to_numpy()
+
+        clf_raw = _make_paper_classifier("Random Forest").fit(train[RAW_INPUTS].to_numpy(), y_tr)
+        clf_inv = _make_paper_classifier("Random Forest").fit(train[RATIO_INPUTS].to_numpy(), y_tr)
+        p_raw = clf_raw.predict(test[RAW_INPUTS].to_numpy())
+        p_inv = clf_inv.predict(test[RATIO_INPUTS].to_numpy())
+
+        hits = test[(p_raw != y_te) & (p_inv == y_te)]
+        if len(hits) > 0:
+            return str(hits.iloc[0]["sample_id"])
+    return str(df.iloc[0]["sample_id"])
+
+
 def compute_sample_shap(
     model_name: str,
     feature_mode: str,
@@ -248,12 +310,7 @@ def compute_sample_shap(
         return None
 
     cols = RATIO_INPUTS if feature_mode == "invariant" else RAW_INPUTS
-    clf = (
-        get_heldout_corner_model(model_name, feature_mode, heldout_corner)
-        if heldout_corner
-        else get_full_model(model_name, feature_mode)
-    )
-    explainer = shap.TreeExplainer(clf)
+    explainer = get_tree_explainer(model_name, feature_mode, heldout_corner)
     sv = explainer.shap_values(sample_row.reshape(1, -1))
     arr = np.asarray(sv)
 

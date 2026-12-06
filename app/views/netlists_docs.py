@@ -23,11 +23,14 @@ def render() -> None:
     )
 
     reports = load_reports()
-    tab_net, tab_time, tab_fig = st.tabs(
-        ["Decoupled SPICE Netlists", "LTspice Timing Pilot (Table VI)", "Architecture & Paper Figures"]
-    )
+    section = st.segmented_control(
+        "Section",
+        options=["Decoupled SPICE Netlists", "LTspice Timing Pilot (Table VI)", "Architecture & Paper Figures"],
+        default="Decoupled SPICE Netlists",
+        label_visibility="collapsed",
+    ) or "Decoupled SPICE Netlists"
 
-    with tab_net:
+    if section == "Decoupled SPICE Netlists":
         net_files = sorted(CIRCUITS_DIR.rglob("*.net")) if CIRCUITS_DIR.exists() else []
         if not net_files:
             st.warning("No .net files found under circuits/.")
@@ -61,7 +64,7 @@ def render() -> None:
                     """
                 )
 
-    with tab_time:
+    elif section == "LTspice Timing Pilot (Table VI)":
         timing = reports.get("timing")
         if timing:
             batches = pd.DataFrame(timing["batches"])
@@ -113,7 +116,7 @@ def render() -> None:
             st.plotly_chart(fig_t, width="stretch")
             st.dataframe(summary.round(3), hide_index=True, width="stretch")
 
-    with tab_fig:
+    else:
         candidates = [
             ("methodology_flowchart.png", "End-to-End Methodology Flowchart"),
             ("snm_butterfly_diagram.png", "Static Noise Margin (SNM) Butterfly Curve"),

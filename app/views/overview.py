@@ -180,7 +180,7 @@ def render() -> None:
             fig = go.Figure()
             fig.add_trace(
                 go.Bar(
-                    name="Raw Features (15)",
+                    name="Raw Features (12)",
                     x=bench["Model"],
                     y=bench["Raw_Acc"] * 100,
                     marker_color="#F59E0B",
