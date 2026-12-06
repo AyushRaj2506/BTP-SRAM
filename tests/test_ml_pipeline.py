@@ -84,6 +84,13 @@ def test_compute_metrics():
     assert m["f1"] == 1.0
 
 
+def test_compute_metrics_preserves_fault_classes():
+    y_true = np.array([1, 2, 3, 4])
+    y_pred = np.array([1, 1, 1, 1])
+    assert compute_metrics(y_true, y_pred)["accuracy"] == 0.25
+    assert compute_metrics(y_true, y_pred, binary_mode=True)["accuracy"] == 1.0
+
+
 def test_standard_split_protocol(mock_dataset):
     feature_sets = {"raw": RAW_FEATURES, "invariant": INVARIANT_FEATURES}
     results, models = run_standard_split_protocol(mock_dataset, feature_sets, random_state=42)
@@ -101,3 +108,22 @@ def test_leave_one_corner_out_protocol(mock_dataset):
     assert len(results) == 3 * 2 * 5
     corners_evaluated = set(r["corner"] for r in results)
     assert corners_evaluated == {"C_27C_1P0V", "0P9V_M40C", "1P1V_125C"}
+
+
+def test_reproduce_manuscript_loco_rejects_convergence_warning(mock_dataset):
+    import sys
+    from pathlib import Path
+    from sklearn.exceptions import ConvergenceWarning
+    from sklearn.linear_model import LogisticRegression
+
+    scripts_dir = str(Path(__file__).resolve().parents[1] / "scripts")
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
+    import reproduce_manuscript_checks as rmc
+
+    with pytest.raises(ConvergenceWarning):
+        rmc.loco_predictions(
+            mock_dataset,
+            mock_dataset[INVARIANT_FEATURES],
+            lambda: LogisticRegression(max_iter=2, random_state=42),
+        )

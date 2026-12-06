@@ -1,14 +1,20 @@
-"""Generate custom presentation diagram assets for BTP slides."""
+"""Generate accurate architecture and methodology diagrams for BTP presentations.
 
-import matplotlib.pyplot as plt
-import numpy as np
+All technology, taxonomy, corner, and benchmark labels match the implemented
+180 nm Level-1 6T SRAM benchmark in `circuits/core/cell_core_healthy.net` and
+`INDIACom-2027/INDIACom-2027.tex`. Writes under `reports/experiments/btp_presentation/`.
+"""
+
+import shutil
 from pathlib import Path
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
 
 ROOT = Path(__file__).resolve().parent.parent
-FIG_DIR = ROOT / "reports" / "figures"
-FIG_DIR.mkdir(parents=True, exist_ok=True)
+FIG_DIR = ROOT / "reports" / "experiments" / "btp_presentation"
+PAPER_FIG_DIR = ROOT / "INDIACom-2027" / "figures"
 
-# Set high DPI and professional font styling
 plt.rcParams.update({
     "font.family": "sans-serif",
     "font.size": 13,
@@ -20,158 +26,151 @@ plt.rcParams.update({
 })
 
 
-def generate_flowchart():
-    """Generate professional methodology workflow diagram."""
-    fig, ax = plt.subplots(figsize=(12, 6.5), dpi=300)
+def generate_flowchart(out_dir: Path = FIG_DIR) -> Path:
+    """Generate methodology workflow diagram matching the 45-corner benchmark."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    fig, ax = plt.subplots(figsize=(15.5, 7.2), dpi=300)
+    ax.set_xlim(0.0, 1.0)
+    ax.set_ylim(0.0, 1.0)
     ax.axis("off")
 
-    # Box styles
-    box_props = dict(boxstyle="round,pad=0.6,rounding_size=0.3", facecolor="#F8FAFC", edgecolor="#2563EB", linewidth=2)
-    accent_box = dict(boxstyle="round,pad=0.6,rounding_size=0.3", facecolor="#EFF6FF", edgecolor="#1D4ED8", linewidth=2.5)
-    result_box = dict(boxstyle="round,pad=0.6,rounding_size=0.3", facecolor="#ECFDF5", edgecolor="#059669", linewidth=2.5)
+    box_props = dict(boxstyle="round,pad=0.55,rounding_size=0.04", facecolor="#F8FAFC", edgecolor="#2563EB", linewidth=2)
+    accent_box = dict(boxstyle="round,pad=0.55,rounding_size=0.04", facecolor="#EFF6FF", edgecolor="#1D4ED8", linewidth=2.5)
+    result_box = dict(boxstyle="round,pad=0.55,rounding_size=0.04", facecolor="#ECFDF5", edgecolor="#059669", linewidth=2.5)
 
-    # Stages
-    ax.text(0.12, 0.78, "STAGE 1: NETLIST & FAULT INJECTION\n• 45nm PTM CMOS 6T SRAM Core\n• Physical Faults: F1 Bridge, F2 Open,\n  F3 Oxide Leakage, F4 Vth Mismatch", 
-            ha="center", va="center", bbox=box_props, fontsize=11, fontweight="bold", color="#0F172A")
+    ax.text(
+        0.16, 0.74,
+        "STAGE 1: NETLIST & FAULT INJECTION\n"
+        "• 180 nm Level-1 6T core (1 fF caps)\n"
+        "• Healthy (C0) + Access Open M5/M6 (C1)\n"
+        "• Bridge Q-Qb (C2) + Vth Drift (C3, C4)",
+        ha="center", va="center", bbox=box_props, fontsize=9.5, fontweight="bold", color="#0F172A",
+    )
 
-    ax.text(0.50, 0.78, "STAGE 2: MULTI-CORNER SPICE HARNESS\n• 15 PVT Corners (0.9V–1.1V, -40°C–125°C)\n• Process Corners: TT / FF / SS\n• Automated LTspice Batch Simulation\n• Convergence Log Failure Auditing", 
-            ha="center", va="center", bbox=box_props, fontsize=11, fontweight="bold", color="#0F172A")
+    ax.text(
+        0.50, 0.74,
+        "STAGE 2: 45-CORNER SPICE HARNESS\n"
+        "• TT, FF, SS (global VTO & KP scaling)\n"
+        "• 0.9–1.1 V, −40°C–125°C (15 V-T)\n"
+        "• 9,450 Target + 315 Ref = 9,765 Runs\n"
+        "• Log & DC monotonicity checks",
+        ha="center", va="center", bbox=box_props, fontsize=9.5, fontweight="bold", color="#0F172A",
+    )
 
-    ax.text(0.88, 0.78, "STAGE 3: MULTI-DOMAIN EXTRACTION\n• Dynamic: I_DDQ, t_write, dV_BL\n• Butterfly Curves: Hold & Read SNM\n• Inscribed Square Optimization\n• 450 Sample Matrix (0 NaNs / Infs)", 
-            ha="center", va="center", bbox=box_props, fontsize=11, fontweight="bold", color="#0F172A")
+    ax.text(
+        0.84, 0.74,
+        "STAGE 3: FEATURE EXTRACTION\n"
+        "• Transient: IDDQ, t_write, dV_BL,\n"
+        "  t_sense, V_bump\n"
+        "• Butterfly DC: Inscribed-Square SNM\n"
+        "• 4 Status Flags; 1,350 x 34 CSV",
+        ha="center", va="center", bbox=box_props, fontsize=9.5, fontweight="bold", color="#0F172A",
+    )
 
-    ax.text(0.28, 0.25, "STAGE 4: PHYSICS-INVARIANT NORMALIZATION\n• Dual-Cell Reference Normalization (X_meas / X_ref)\n• Invariant Ratios: dV_BL/VDD, Read/Write Delay\n• Eliminates Thermal & Supply Voltage Drift\n• Zero-Variance Domain Shift Mitigation", 
-            ha="center", va="center", bbox=accent_box, fontsize=11, fontweight="bold", color="#1E3A8A")
+    ax.text(
+        0.27, 0.25,
+        "STAGE 4: REFERENCE NORMALIZATION\n"
+        "• Ratio: x_meas / max(h_ref, delta)\n"
+        "• 3 Internal Ratios (Delay, SNM, Swing/VDD)\n"
+        "• M5 5 kOhm t_write CV: 15.05% -> 3.66%\n"
+        "• M5 5 kOhm dV_BL CV: 36.38% -> 2.28%",
+        ha="center", va="center", bbox=accent_box, fontsize=9.5, fontweight="bold", color="#1E3A8A",
+    )
 
-    ax.text(0.72, 0.25, "STAGE 5: ML DIAGNOSIS & BENCHMARKING\n• Models: RF, HistGB, Linear SVM, LogReg\n• Protocol 1: Standard Split (Nominal Corner)\n• Protocol 2: Cross-PVT LOCO (15 Corners)\n• Explainability: Tree SHAP Attribution\n• Verdict: 98.89% - 100% Generalization", 
-            ha="center", va="center", bbox=result_box, fontsize=11, fontweight="bold", color="#064E3B")
+    ax.text(
+        0.73, 0.25,
+        "STAGE 5: CROSS-PVT LOCO & ATTRIBUTION\n"
+        "• 4 Classifiers: RF, HistGB, DT, LogReg\n"
+        "• LOCO: HistGB 99.41% | RF 99.33% (90.00% floor)\n"
+        "• Joint Holdout: 99.11% (446/450)\n"
+        "• Tree SHAP attribution across 5 classes",
+        ha="center", va="center", bbox=result_box, fontsize=9.5, fontweight="bold", color="#064E3B",
+    )
 
-    # Arrows
-    arrow_props = dict(arrowstyle="->,head_width=0.4,head_length=0.6", color="#475569", lw=2.5)
-    ax.annotate("", xy=(0.31, 0.78), xytext=(0.25, 0.78), arrowprops=arrow_props)
-    ax.annotate("", xy=(0.69, 0.78), xytext=(0.63, 0.78), arrowprops=arrow_props)
-    
-    # Downward arrow to Stage 4
-    ax.annotate("", xy=(0.28, 0.42), xytext=(0.88, 0.62),
-                arrowprops=dict(arrowstyle="->,head_width=0.4,head_length=0.6", color="#2563EB", lw=2.5, connectionstyle="angle,angleA=0,angleB=90,rad=10"))
-    
-    # Arrow Stage 4 to Stage 5
-    ax.annotate("", xy=(0.53, 0.25), xytext=(0.48, 0.25), arrowprops=arrow_props)
+    arrow_props = dict(arrowstyle="->,head_width=0.35,head_length=0.55", color="#475569", lw=2.3)
+    ax.annotate("", xy=(0.355, 0.74), xytext=(0.315, 0.74), arrowprops=arrow_props)
+    ax.annotate("", xy=(0.695, 0.74), xytext=(0.645, 0.74), arrowprops=arrow_props)
+    ax.annotate(
+        "", xy=(0.27, 0.42), xytext=(0.84, 0.56),
+        arrowprops=dict(arrowstyle="->,head_width=0.35,head_length=0.55", color="#2563EB", lw=2.3, connectionstyle="angle,angleA=-90,angleB=0,rad=8"),
+    )
+    ax.annotate("", xy=(0.545, 0.25), xytext=(0.455, 0.25), arrowprops=arrow_props)
 
-    plt.title("End-to-End Proposed Methodology & System Architecture", fontsize=16, fontweight="bold", pad=20, color="#0F172A")
+    plt.title("End-to-End Methodology: Reference-Normalized 6T SRAM Fault Diagnosis", fontsize=15.5, fontweight="bold", pad=16, color="#0F172A")
     plt.tight_layout()
-    out_path = FIG_DIR / "methodology_flowchart.png"
+    out_path = out_dir / "methodology_flowchart.png"
     plt.savefig(out_path, dpi=300)
     plt.close()
     print(f"Saved: {out_path}")
+    return out_path
 
 
-def generate_sram_circuit_diagram():
-    """Generate 6T SRAM cell architecture with fault injection points."""
+def generate_sram_circuit_diagram(out_dir: Path = FIG_DIR) -> Path:
+    """Generate 180nm 6T SRAM architecture diagram with the four injected fault classes."""
+    out_dir.mkdir(parents=True, exist_ok=True)
     fig, ax = plt.subplots(figsize=(10, 6.5), dpi=300)
+    ax.set_xlim(0.0, 1.0)
+    ax.set_ylim(0.0, 1.0)
     ax.axis("off")
 
-    # Draw visual schematic diagram of 6T SRAM
-    # Background card
     rect = plt.Rectangle((0.02, 0.02), 0.96, 0.96, facecolor="#F8FAFC", edgecolor="#94A3B8", linewidth=1.5, transform=ax.transAxes, zorder=0)
     ax.add_patch(rect)
 
-    # Inverter 1 & 2 representation
     inv1 = plt.Rectangle((0.26, 0.35), 0.16, 0.30, facecolor="#EFF6FF", edgecolor="#2563EB", linewidth=2.5, transform=ax.transAxes)
     inv2 = plt.Rectangle((0.58, 0.35), 0.16, 0.30, facecolor="#EFF6FF", edgecolor="#2563EB", linewidth=2.5, transform=ax.transAxes)
     ax.add_patch(inv1)
     ax.add_patch(inv2)
 
-    ax.text(0.34, 0.50, "INV 1\n(P1 / N1)\nM2 / M1", ha="center", va="center", fontsize=13, fontweight="bold", color="#1E3A8A")
-    ax.text(0.66, 0.50, "INV 2\n(P2 / N2)\nM4 / M3", ha="center", va="center", fontsize=13, fontweight="bold", color="#1E3A8A")
+    # Consistent with circuits/core/cell_core_healthy.net: M2/M3 drive Q, M1/M4 drive Qb
+    ax.text(0.34, 0.50, "INV 1 (Q)\nM2 (PMOS)\nM3 (NMOS)", ha="center", va="center", fontsize=12.5, fontweight="bold", color="#1E3A8A")
+    ax.text(0.66, 0.50, "INV 2 (Qb)\nM1 (PMOS)\nM4 (NMOS)", ha="center", va="center", fontsize=12.5, fontweight="bold", color="#1E3A8A")
 
-    # Access transistors
-    ax.plot([0.10, 0.26], [0.50, 0.50], "k-", lw=2.5)  # Left access line
-    ax.plot([0.74, 0.90], [0.50, 0.50], "k-", lw=2.5)  # Right access line
-
-    # Cross coupling
+    ax.plot([0.10, 0.26], [0.50, 0.50], "k-", lw=2.5)
+    ax.plot([0.74, 0.90], [0.50, 0.50], "k-", lw=2.5)
     ax.plot([0.42, 0.50, 0.50, 0.58], [0.55, 0.55, 0.45, 0.45], color="#0F172A", lw=2.5)
     ax.plot([0.58, 0.50, 0.50, 0.42], [0.55, 0.55, 0.45, 0.45], color="#0F172A", lw=2.5, ls="--")
 
-    # Wordline
     ax.plot([0.18, 0.18], [0.50, 0.85], color="#DC2626", lw=3)
     ax.plot([0.82, 0.82], [0.50, 0.85], color="#DC2626", lw=3)
     ax.plot([0.18, 0.82], [0.85, 0.85], color="#DC2626", lw=3)
-    ax.text(0.50, 0.89, "Wordline (WL)", ha="center", va="center", fontsize=13, fontweight="bold", color="#DC2626")
+    ax.text(0.50, 0.89, "Wordline (WL) -> Access NMOS M5 (left) / M6 (right)", ha="center", va="center", fontsize=12, fontweight="bold", color="#DC2626")
 
-    # Bitlines
     ax.plot([0.10, 0.10], [0.15, 0.85], color="#059669", lw=3)
     ax.plot([0.90, 0.90], [0.15, 0.85], color="#059669", lw=3)
     ax.text(0.10, 0.90, "BL", ha="center", va="center", fontsize=14, fontweight="bold", color="#059669")
     ax.text(0.90, 0.90, "BLB", ha="center", va="center", fontsize=14, fontweight="bold", color="#059669")
 
-    # Nodes Q and QB
-    ax.text(0.24, 0.53, "Node Q", ha="right", va="center", fontsize=12, fontweight="bold", color="#0F172A")
-    ax.text(0.76, 0.53, "Node QB", ha="left", va="center", fontsize=12, fontweight="bold", color="#0F172A")
+    ax.text(0.225, 0.545, "Q (1 fF)", ha="center", va="bottom", fontsize=11, fontweight="bold", color="#0F172A")
+    ax.text(0.775, 0.545, "Qb (1 fF)", ha="center", va="bottom", fontsize=11, fontweight="bold", color="#0F172A")
 
-    # Fault Callouts
     f_box = dict(boxstyle="round,pad=0.3", facecolor="#FEF3C7", edgecolor="#D97706", lw=1.5)
-    ax.text(0.50, 0.68, "F1: Resistive Bridge (Q-QB)", ha="center", va="center", bbox=f_box, fontsize=11, fontweight="bold", color="#92400E")
-    ax.text(0.18, 0.38, "F2: Open Defect\n(Access Via)", ha="center", va="center", bbox=f_box, fontsize=11, fontweight="bold", color="#92400E")
-    ax.text(0.34, 0.20, "F3: Oxide Breakdown\n(Gate-Source Leakage)", ha="center", va="center", bbox=f_box, fontsize=11, fontweight="bold", color="#92400E")
-    ax.text(0.66, 0.20, "F4: Vth Mismatch\n(Doping / Asymmetry)", ha="center", va="center", bbox=f_box, fontsize=11, fontweight="bold", color="#92400E")
+    ax.text(0.50, 0.70, "Class 2: Resistive Bridge Q–Qb\n(0.5, 1, 2, 5, 10 kOhm)", ha="center", va="center", bbox=f_box, fontsize=10.5, fontweight="bold", color="#92400E")
+    ax.text(0.18, 0.36, "Class 1: Access Open\n(M5 or M6 bitline side,\n0.2–10 kOhm)", ha="center", va="center", bbox=f_box, fontsize=10.5, fontweight="bold", color="#92400E")
+    ax.text(0.34, 0.19, "Class 3: Storage Vth Drift\n(M1–M4 |VTO| +5% to +30%)", ha="center", va="center", bbox=f_box, fontsize=10.5, fontweight="bold", color="#92400E")
+    ax.text(0.68, 0.19, "Class 4: Access Vth Drift\n(M5–M6 |VTO| +5% to +30%)", ha="center", va="center", bbox=f_box, fontsize=10.5, fontweight="bold", color="#92400E")
 
-    plt.title("45nm 6T SRAM Cell Architecture & Physical Fault Injection Sites", fontsize=16, fontweight="bold", pad=15, color="#0F172A")
+    plt.title("180 nm Level-1 6T SRAM Core & Four Injected Fault Classes", fontsize=15.5, fontweight="bold", pad=15, color="#0F172A")
     plt.tight_layout()
-    out_path = FIG_DIR / "sram_architecture_faults.png"
+    out_path = out_dir / "sram_architecture_faults.png"
     plt.savefig(out_path, dpi=300)
     plt.close()
     print(f"Saved: {out_path}")
+    return out_path
 
 
-def generate_snm_butterfly_diagram():
-    """Generate butterfly curve VTC plot with inscribed squares."""
-    fig, ax = plt.subplots(figsize=(7, 6), dpi=300)
-
-    v = np.linspace(0, 1.0, 500)
-    # Realistic sigmoid VTCs
-    k = 20.0
-    vm = 0.50
-    vtc1 = 1.0 / (1.0 + np.exp(k * (v - vm)))
-    vtc2 = 1.0 / (1.0 + np.exp(k * (v - vm)))
-
-    # Plot normal and mirrored curves
-    ax.plot(v, vtc1, label="VTC 1: V(Qb) = f(V_Q)", color="#2563EB", lw=2.5)
-    ax.plot(vtc2, v, label="VTC 2: V(Q) = g(V_Qb)", color="#DC2626", lw=2.5)
-
-    # Inscribed squares for Hold SNM
-    # Upper-left lobe square
-    sq1_x = [0.08, 0.36, 0.36, 0.08, 0.08]
-    sq1_y = [0.64, 0.64, 0.92, 0.92, 0.64]
-    ax.plot(sq1_x, sq1_y, color="#059669", lw=2, ls="--", label="Max Inscribed Square (SNM)")
-    ax.fill(sq1_x, sq1_y, color="#10B981", alpha=0.15)
-
-    # Lower-right lobe square
-    sq2_x = [0.64, 0.92, 0.92, 0.64, 0.64]
-    sq2_y = [0.08, 0.08, 0.36, 0.36, 0.08]
-    ax.plot(sq2_x, sq2_y, color="#059669", lw=2, ls="--")
-    ax.fill(sq2_x, sq2_y, color="#10B981", alpha=0.15)
-
-    ax.text(0.22, 0.78, "Lobe 1\n(SNM_H)", ha="center", va="center", fontsize=11, fontweight="bold", color="#065F46")
-    ax.text(0.78, 0.22, "Lobe 2\n(SNM_L)", ha="center", va="center", fontsize=11, fontweight="bold", color="#065F46")
-
-    ax.set_xlabel("V(Q) [Volts]", fontweight="bold")
-    ax.set_ylabel("V(Qb) [Volts]", fontweight="bold")
-    ax.set_title("Butterfly Curve & Maximum Inscribed Square SNM", fontweight="bold", color="#0F172A", pad=12)
-    ax.grid(True, linestyle=":", alpha=0.6)
-    ax.legend(loc="center", framealpha=0.9, fontsize=10)
-    ax.set_xlim(-0.02, 1.02)
-    ax.set_ylim(-0.02, 1.02)
-
-    plt.tight_layout()
-    out_path = FIG_DIR / "snm_butterfly_diagram.png"
-    plt.savefig(out_path, dpi=300)
-    plt.close()
-    print(f"Saved: {out_path}")
+def copy_verified_butterfly(out_dir: Path = FIG_DIR) -> Path:
+    """Copy the LTspice-derived nominal hold butterfly plot rather than synthesizing fake curves."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    src = PAPER_FIG_DIR / "snm_butterfly_diagram.png"
+    dst = out_dir / "snm_butterfly_diagram.png"
+    if src.exists():
+        shutil.copy2(src, dst)
+        print(f"Copied verified butterfly figure: {dst}")
+    return dst
 
 
 if __name__ == "__main__":
     generate_flowchart()
     generate_sram_circuit_diagram()
-    generate_snm_butterfly_diagram()
-    print("All presentation visual assets generated successfully!")
+    copy_verified_butterfly()
+    print("All presentation visual assets generated cleanly!")

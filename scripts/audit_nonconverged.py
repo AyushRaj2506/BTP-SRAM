@@ -1,3 +1,5 @@
+"""Compare stored row status with the available convergence flags."""
+
 from pathlib import Path
 import re
 import ntpath
@@ -8,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 DATASET = ROOT / "data" / "sram_fault_dataset.csv"
 FLAGS = ROOT / "logs" / "convergence_flags.csv"
-OUT_DIR = ROOT / "reports" / "audit"
+OUT_DIR = ROOT / "reports" / "experiments" / "nonconverged_audit"
 OUT_FILE = OUT_DIR / "nonconverged_by_reason.csv"
 
 
@@ -22,34 +24,6 @@ def find_column(df, candidates, description):
     )
 
 
-
-    """
-    Extract sample_id from a netlist/raw path.
-
-    First try to find a substring beginning with C_.
-    Then remove common file extensions.
-    """
-    if pd.isna(value):
-        return None
-
-    text = str(value)
-
-    # Prefer a path component containing the sample ID.
-    match = re.search(r"(C_[^\\/]+)", text)
-    if not match:
-        return None
-
-    sample_id = match.group(1)
-
-    # Remove extensions if present.
-    sample_id = re.sub(
-        r"\.(cir|sp|net|raw|log|txt|csv)$",
-        "",
-        sample_id,
-        flags=re.IGNORECASE,
-    )
-
-    return sample_id
 OPS = sorted(
     ["hold", "write_0", "write", "read_0", "read", "snm_hold", "snm_read"],
     key=len,
@@ -83,7 +57,7 @@ def normalize_reason(value):
     if "snm" in text and "nonmonotonic" in text:
         return "snm_nonmonotonic"
 
-    if "missing" in text or "empty" in text or ".raw" in text:
+    if "missing" in text or "empty" in text:
         return "missing_or_empty_raw"
 
     return text
@@ -124,9 +98,7 @@ def main():
 
     flags = flags.copy()
 
-    flags["sample_id"] = flags[net_path_col].apply(
-    sample_id_from_net_path
-)
+    flags["sample_id"] = flags[net_path_col].apply(sample_id_from_net_path)
 
     flags["warning_reason"] = flags[reason_col].apply(normalize_reason)
 
@@ -205,7 +177,6 @@ def main():
     OUT_DIR.mkdir(parents=True, exist_ok=True)
 
     output_columns = [
-        dataset_sample_col,
         "sample_id",
         "fault_class",
         "converged",
@@ -265,7 +236,7 @@ def main():
                 }
             )
 
-    reason_df = pd.DataFrame(reason_rows).drop_duplicates()
+    reason_df = pd.DataFrame(reason_rows, columns=["fault_class", "warning_reason", "sample_id"]).drop_duplicates()
 
     print()
     print("=" * 70)

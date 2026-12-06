@@ -1,7 +1,9 @@
-"""Machine Learning Pipeline for SRAM Fault Diagnosis.
+"""Development machine learning pipeline for SRAM fault diagnosis.
 
-Implements Section 6.7 of PLAN (3).md:
-- Classical ML models:
+This pipeline uses different model and feature settings from the four-model
+manuscript benchmark in scripts/run_authentic_45corner_evaluation.py.
+
+- Development models:
   1. RandomForestClassifier
   2. LogisticRegression
   3. SVC(kernel="linear")
@@ -9,10 +11,10 @@ Implements Section 6.7 of PLAN (3).md:
   5. BaselineRuleDetector (Non-ML baseline)
 - Two evaluation protocols:
   1. Standard Split (Nominal 1.0V, 27°C corner, leakage-checked train/test)
-  2. Leave-One-Corner-Out (LOCO across all 15 PVT corners)
+  2. Leave-One-Corner-Out (LOCO across the corners in the supplied dataset)
 - Feature sets:
   - Raw Features
-  - Physics-Normalized Invariant Features
+  - Reference-normalized and internal ratio features
 - Artifacts:
   - Saved model pickles in `models/{model}_{feature_set}_{protocol}.pkl`
   - Comparison table in `reports/final_results/comparison_table.csv`
@@ -22,6 +24,11 @@ import argparse
 import os
 from pathlib import Path
 from typing import Dict, List, Tuple
+import sys
+from pathlib import Path
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
 import joblib
 import numpy as np
 import pandas as pd
@@ -35,7 +42,6 @@ from sklearn.svm import SVC
 
 from src.baseline_detector import BaselineRuleDetector
 
-PROJECT_ROOT = Path(__file__).resolve().parent.parent
 DATA_DIR = PROJECT_ROOT / "data"
 MODELS_DIR = PROJECT_ROOT / "models"
 REPORTS_DIR = PROJECT_ROOT / "reports" / "final_results"
@@ -96,7 +102,14 @@ def get_model_instances(random_state: int = 42) -> Dict[str, object]:
         ),
         "LinearSVM": make_pipeline(
             StandardScaler(),
-            SVC(kernel="linear", random_state=random_state, probability=True),
+            # Keep the development fit bounded and allow the hardest folds to converge.
+            SVC(
+                kernel="linear",
+                random_state=random_state,
+                probability=True,
+                tol=0.003,
+                max_iter=100_000,
+            ),
         ),
         "HistGradientBoosting": HistGradientBoostingClassifier(
             max_iter=100,
@@ -106,15 +119,11 @@ def get_model_instances(random_state: int = 42) -> Dict[str, object]:
     }
 
 
-def compute_metrics(y_true: np.ndarray, y_pred: np.ndarray) -> Dict[str, float]:
-    """Compute classification metrics (multiclass macro-averaged)."""
-    # For NonML_Baseline binary predictions on multiclass labels:
-    # If y_pred is binary (0 vs 1) and y_true is multiclass (0..4),
-    # map y_true to binary for fair baseline detection scoring.
-    if np.max(y_pred) <= 1 and np.max(y_true) > 1:
-        y_true_eval = (y_true > 0).astype(int)
-    else:
-        y_true_eval = y_true
+def compute_metrics(
+    y_true: np.ndarray, y_pred: np.ndarray, *, binary_mode: bool = False
+) -> Dict[str, float]:
+    """Score fault classes, or healthy/faulty labels for the rule detector."""
+    y_true_eval = (np.asarray(y_true) > 0).astype(int) if binary_mode else y_true
 
     acc = float(accuracy_score(y_true_eval, y_pred))
     prec = float(precision_score(y_true_eval, y_pred, average="macro", zero_division=0))
@@ -138,9 +147,9 @@ def run_standard_split_protocol(
     
     Validates zero sample_id leakage between train and test splits.
     """
-    nom_df = df[df["corner_id"] == "C_27C_1P0V"].copy()
+    nom_df = df[df["corner_id"].isin(["TT_C_27C_1P0V", "C_27C_1P0V"])].copy()
     if len(nom_df) == 0:
-        raise ValueError("Nominal corner C_27C_1P0V not found in dataset.")
+        raise ValueError("Nominal corner (TT_C_27C_1P0V or C_27C_1P0V) not found in dataset.")
 
     results = []
     trained_models = {}
@@ -177,7 +186,7 @@ def run_standard_split_protocol(
         for model_name, model in models.items():
             model.fit(X_train, y_train)
             y_pred = model.predict(X_test)
-            metrics = compute_metrics(y_test, y_pred)
+            metrics = compute_metrics(y_test, y_pred, binary_mode=model_name == "NonML_Baseline")
 
             record = {
                 "model": model_name,
@@ -201,7 +210,8 @@ def run_leave_one_corner_out_protocol(
 ) -> Tuple[List[Dict], Dict[str, object]]:
     """Protocol 2: Leave-One-Corner-Out (LOCO) Cross-PVT Validation.
     
-    Trains on 14 corners, tests on the 1 held-out corner; repeats for all 15 corners.
+    Hold out each corner in turn and train on all remaining corners.
+    The full 45-corner benchmark dataset yields 44 training corners per fold.
     """
     unique_corners = sorted(df["corner_id"].unique())
     results = []
@@ -228,7 +238,7 @@ def run_leave_one_corner_out_protocol(
             for model_name, model in models.items():
                 model.fit(X_train, y_train)
                 y_pred = model.predict(X_test)
-                metrics = compute_metrics(y_test, y_pred)
+                metrics = compute_metrics(y_test, y_pred, binary_mode=model_name == "NonML_Baseline")
 
                 record = {
                     "model": model_name,
@@ -239,7 +249,7 @@ def run_leave_one_corner_out_protocol(
                 }
                 results.append(record)
 
-                # Keep the model trained with nominal corner held-in (or latest representative)
+                # Save the first sorted fold as a development artifact.
                 save_key = f"{model_name.lower()}_{feat_name}_leaveonecorner"
                 if save_key not in trained_models:
                     trained_models[save_key] = model
@@ -280,7 +290,7 @@ def main():
     # Protocol 2: Leave-One-Corner-Out
     print("\n[2/2] Executing Protocol 2: Leave-One-Corner-Out (LOCO)...")
     res_loco, models_loco = run_leave_one_corner_out_protocol(df, feature_sets)
-    print(f"  LOCO completed: {len(res_loco)} evaluations across 15 corners.")
+    print(f"  LOCO completed: {len(res_loco)} evaluations across {df['corner_id'].nunique()} corners.")
 
     # Combine results
     all_results = res_std + res_loco

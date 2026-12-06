@@ -3,7 +3,7 @@
 Implements Week 9 Explainability requirement from PLAN (3).md:
 - Explains the best invariant-feature Random Forest model using TreeExplainer.
 - Identifies feature importance rankings globally and per fault class.
-- Generates publication-ready figures in reports/figures/ and summary table in reports/final_results/.
+- Writes development plots and a summary under reports/experiments/shap.
 """
 
 from pathlib import Path
@@ -23,8 +23,7 @@ if str(ROOT) not in sys.path:
 
 from src.ml_pipeline import INVARIANT_FEATURES
 DATA_PATH = ROOT / "data" / "sram_fault_dataset.csv"
-FIG_DIR = ROOT / "reports" / "figures"
-RES_DIR = ROOT / "reports" / "final_results"
+OUTPUT_DIR = ROOT / "reports" / "experiments" / "shap"
 
 CLASS_LABELS = {
     0: "Class 0: Healthy",
@@ -62,15 +61,14 @@ plt.rcParams.update({
 })
 
 
-def main():
+def main(dataset_path: Path = DATA_PATH, out_dir: Path = OUTPUT_DIR):
     print("========================================================")
     print("SRAM FAULT DIAGNOSIS - WEEK 9: SHAP EXPLAINABILITY")
     print("========================================================")
 
-    FIG_DIR.mkdir(parents=True, exist_ok=True)
-    RES_DIR.mkdir(parents=True, exist_ok=True)
+    out_dir.mkdir(parents=True, exist_ok=True)
 
-    df = pd.read_csv(DATA_PATH)
+    df = pd.read_csv(dataset_path)
     X = df[INVARIANT_FEATURES]
     y = df["fault_class"]
 
@@ -88,7 +86,6 @@ def main():
 
     # shap_vals has shape (n_samples, n_features, n_classes) or list of (n_samples, n_features)
     if isinstance(shap_vals, np.ndarray) and shap_vals.ndim == 3:
-        # Array shape: (450, 12, 5)
         n_classes = shap_vals.shape[2]
         class_shap = [shap_vals[:, :, c] for c in range(n_classes)]
     elif isinstance(shap_vals, list):
@@ -113,7 +110,7 @@ def main():
     importance_df = importance_df.sort_values("global_importance", ascending=False).reset_index(drop=True)
 
     # Save CSV table
-    csv_out = RES_DIR / "shap_feature_importance.csv"
+    csv_out = out_dir / "shap_feature_importance.csv"
     importance_df.to_csv(csv_out, index=False)
     print(f"Saved SHAP importance table to: {csv_out}")
     print("\nTop 5 Features by Global SHAP Importance:")
@@ -125,17 +122,19 @@ def main():
         data=importance_df,
         y="display_name",
         x="global_importance",
+        hue="display_name",
         palette="Blues_r",
+        legend=False,
     )
     plt.title("Global Feature Importance via TreeExplainer SHAP (Invariant Features)")
     plt.xlabel("Mean |SHAP Value| (Average Impact on Model Output)")
     plt.ylabel("Physics-Normalized Invariant Feature")
     plt.grid(axis="x", linestyle="--", alpha=0.5)
     plt.tight_layout()
-    fig4_path = FIG_DIR / "fig4_shap_summary.png"
+    fig4_path = out_dir / "shap_summary.png"
     plt.savefig(fig4_path, bbox_inches="tight")
     plt.close()
-    print(f"Saved Figure 4: {fig4_path}")
+    print(f"Saved global SHAP plot: {fig4_path}")
 
     # --- FIGURE 4b: Stacked / Grouped Class Breakdown Bar Chart ---
     # Reshape for seaborn
@@ -163,10 +162,10 @@ def main():
     plt.legend(title="Target Class", loc="lower right")
     plt.grid(axis="x", linestyle="--", alpha=0.5)
     plt.tight_layout()
-    fig4b_path = FIG_DIR / "fig4b_shap_class_importance.png"
+    fig4b_path = out_dir / "shap_class_importance.png"
     plt.savefig(fig4b_path, bbox_inches="tight")
     plt.close()
-    print(f"Saved Figure 4b: {fig4b_path}")
+    print(f"Saved class-specific SHAP plot: {fig4b_path}")
 
     print("\n========================================================")
     print("WEEK 9 SHAP ANALYSIS COMPLETED SUCCESSFULLY!")

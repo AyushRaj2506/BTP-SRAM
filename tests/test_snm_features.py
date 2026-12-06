@@ -103,8 +103,8 @@ def test_bridge_fault_flags_nonmonotonic(tmp_path):
     compose_testbench(core_p, "snm_read", tb_p)
 
     res = run_simulation(tb_p, str(tmp_path / "raw"), str(tmp_path / "logs"))
-    assert res["converged"] is False
     assert res["warning"] == "snm_nonmonotonic"
+    assert res["converged"] is True
 
     feats = extract_snm_features(res["raw_path"], mode="read", vdd=1.0)
     assert feats["read_snm_ok"] is False

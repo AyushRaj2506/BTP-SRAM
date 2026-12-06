@@ -1,0 +1,590 @@
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+% The preceding line is only needed to identify funding in the first footnote. If that is unneeded, please comment it out.
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{graphicx}
+\usepackage{textcomp}
+\usepackage{xcolor}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{url}
+\usepackage{balance}
+% \usepackage{microtype} % Disabled to prevent Overleaf free-tier 60s compilation timeouts
+
+\def\BibTeX{{\rm B\kern-.05em{\sc i\kern-.025em b}\kern-.08em
+    T\kern-.1667em\lower.7ex\hbox{E}\kern-.125emX}}
+
+\begin{document}
+
+\title{Reference-Normalized Parametric Fault Diagnosis Across PVT Corners in 6T SRAM Cells}
+
+\author{\IEEEauthorblockN{Shweta Gautam\IEEEauthorrefmark{1}, Archit Gupta\IEEEauthorrefmark{2}, Ayush Raj\IEEEauthorrefmark{2},\\ Debasish Dhungana\IEEEauthorrefmark{2}, and Vansh Singh\IEEEauthorrefmark{2}}
+\IEEEauthorblockA{\IEEEauthorrefmark{1}Associate Professor, Department of Electronics and Communication Engineering\\
+Netaji Subhas University of Technology, New Delhi, India}
+\IEEEauthorblockA{\IEEEauthorrefmark{2}Department of Electronics and Communication Engineering\\
+Netaji Subhas University of Technology, New Delhi, India}
+\IEEEauthorblockA{Email: shweta.gautam@nsut.ac.in\\
+\{archit.gupta.ug23, ayush.raj.ug23\}@nsut.ac.in\\
+\{debasish.dhungana.ug23, vansh.singh.ug23\}@nsut.ac.in}
+}
+
+\maketitle
+
+\begin{abstract}
+Process, voltage, and temperature (PVT) variation can obscure electrical signatures of parametric SRAM faults. We evaluate five-class diagnosis in a 6T SRAM SPICE benchmark using reference-normalized electrical measurements and internal feature ratios. The benchmark comprises 1,350 observations over 45 combinations of process setting, supply voltage, and temperature. In leave-one-corner-out evaluation, the normalized feature set improves Random Forest accuracy from 75.11\% to 99.33\% and raises the worst-corner accuracy from 50.00\% to 90.00\%. Excluding 23 rows marked nonconverged before splitting gives 75.28\% accuracy with raw features and 99.70\% with the normalized set. A joint holdout of operating corner and interior fault-parameter levels yields 99.11\% accuracy on 450 faulty observations. At parameter boundaries, the $S_1$ holdout yields 88.89\% overall across the tested faults, including 76.67\% on the weakest tested resistive opens. This tier includes the strongest tested bridges. At a fixed 5\,k$\Omega$ open on $M_5$, normalization reduces cross-corner write-delay CV from 15.05\% to 3.66\% and bitline-swing CV from 36.38\% to 2.28\% over 43 corners with converged observations. The results quantify the benefit of a matched healthy reference across the simulated operating grid.
+
+\end{abstract}
+
+\begin{IEEEkeywords}
+6T SRAM, parametric fault diagnosis, process-voltage-temperature variation, reference normalization, static noise margin, machine learning.
+
+\end{IEEEkeywords}
+
+\section{Introduction}
+\label{sec:intro}
+
+Embedded SRAM is an important contributor to the area, yield, and reliability of memory-intensive integrated circuits. Statistical SRAM design and failure analysis must account for device and operating-condition variation \cite{mukhopadhyay2005modeling}. We evaluate how global process parameters, supply voltage, and temperature affect the classification of electrical defect signatures.
+
+Parametric variation affects SRAM timing and stability \cite{mukhopadhyay2007memories}. This study models resistive opens, internal node bridges, and threshold-voltage shifts as distinct fault classes. Their electrical signatures depend on the affected device and operating condition. For example, reduced access drive can slow bitline discharge while reducing the read disturbance on the storage node. Of the 1,080 open and threshold-shift observations, 1,009 pass the four screening checks used here (hold, write, read stability, and bistability). Electrical measurements can help distinguish defects that produce the same pass/fail outcome under these checks.
+
+We investigate whether a matched healthy reference helps a classifier distinguish defect signatures from shifts in operating conditions. The feature set includes write delay, bitline swing, static noise margin (SNM), and sampled standby supply current.
+
+Operating conditions affect several diagnostic measurements at once. In the leave-one-corner-out (LOCO) evaluation, the raw-feature Random Forest reaches its 50.00\% accuracy floor at both TT and SS, 0.9\,V, $-40^\circ$C. Each corner has 29 faulty configurations and one healthy configuration, so confusion among fault classes accounts for most errors at these corners.
+
+We normalize target measurements against a healthy reference simulated under the same process setting, supply voltage, and temperature. This gives the classifier a common basis for comparing electrical signatures across corners. The contributions are as follows.
+\begin{enumerate}
+    \item \textbf{Automated Multi-Operation SPICE Simulation Harness:} A Python framework that injects four classes of parametric defects at discrete parameter levels and runs hold, write, read, and DC characterizations of a 6T SRAM cell across 45 PVT corners.
+    \item \textbf{Numerical SNM Butterfly Extraction:} A direct numerical inscribed-square search performed on unrotated voltage transfer characteristics to estimate Hold and Read Static Noise Margins. The method avoids reliance on simplified peak-separation approximations and permits explicit evaluation of asymmetric or distorted butterfly lobes.
+    \item \textbf{Reference-Normalized Features.} We combine five ratios to a matched healthy reference with three internal ratios. A fixed-resistance open comparison quantifies how much dispersion remains across corners.
+    \item \textbf{Cross-PVT and Parameter Holdouts.} We evaluate the 45 operating corners and test how classification changes when defect-parameter values are also held out.
+    \item \textbf{Model Interpretation via Tree SHAP:} Global and class-specific attributions describe feature contributions to the fitted Random Forest's predictions. We interpret the patterns in the context of access-path and latch behavior.
+\end{enumerate}
+
+% ======================================================================
+
+\section{Related Work \& Problem Formulation}
+\label{sec:related}
+
+\subsection{Traditional SRAM Fault Testing}
+Conventional SRAM testing commonly employs March algorithms, including March C- and March SS, executed via digital Built-In Self-Test (BIST) engines to detect functional faults such as stuck-at, transition, coupling, and dynamic faults \cite{vandegoor1993march, vandegoor2000functional, hamdioui2003dynamic}. Although these algorithms provide effective coverage for their targeted functional fault models, certain parametric defects may remain undetected when the resulting degradation does not violate the logic or timing requirements of the applied test sequence. For example, moderate resistive opens or transistor threshold-voltage shifts may reduce writeability, read stability, or timing margins while preserving successful digital read and write operations under nominal conditions. Specialized Design-for-Testability (DFT) schemes, such as the programmable weak-cell detection threshold technique developed by Pavlov, Sachdev, and Pineda de Gyvez \cite{pavlov2004sram}, have been proposed to detect margin-compromised cells. Nonetheless, comprehensive multi-class physical diagnosis and process yield learning benefit from high-resolution analog characterization to complement conventional March testing by revealing degradation not observable through the selected functional test conditions.
+
+Sabade and Walker compared $\Delta I_{\mathrm{DDQ}}$ and current-ratio screening on industrial test data \cite{sabade2004comparison}. The delta test uses differences between successive current readings on a die. The ratio test relates its maximum and minimum currents across test vectors. We use a healthy cell at the same PVT corner as the reference for sampled standby current, write delay, bitline swing, and noise margins. A bridge between complementary storage nodes provides a current path whose contribution depends on the resistance and the resulting node voltages.
+
+\subsection{Static Noise Margin Extraction Methodologies}
+The foundational standard for SRAM stability analysis was formulated by Seevinck, List, and Lohstroh \cite{seevinck1987static}. Static Noise Margin (SNM) quantifies the maximum tolerable DC noise disturbance before a bistable SRAM cell loses its stored state. In the butterfly-curve method, the Voltage Transfer Characteristics (VTCs) of the two cross-coupled inverters are superimposed to form two closed lobes. The SNM is obtained from the smaller of the maximum square side lengths that can be inscribed within these lobes, with square edges oriented parallel to the original voltage coordinate axes:
+\begin{equation}
+\text{SNM} = \min(s_1, s_2)
+\label{eq:snm_def}
+\end{equation}
+where $s_1$ and $s_2$ denote the maximum inscribed-square side lengths for the upper-left and lower-right butterfly lobes, respectively.
+
+Crucially, cell stability must be distinguished across operational regimes. In \textbf{Hold mode} ($WL=0\,\text{V}$), access pass-gates are cut off, and Hold SNM (HSNM) characterizes the intrinsic retention stability of the isolated cross-coupled inverters. In \textbf{Read mode} ($WL=V_{DD}, BL=\overline{BL}=V_{DD}$), conducting access transistors couple the precharged bitlines to the internal storage nodes, pulling up the node storing logic ``0'' by a disturb bump voltage ($V_{\text{bump}}$) and shifting the inverter transfer characteristics inward. This compresses the enclosed butterfly lobes, which typically reduces the read margin of a healthy cell. Read SNM describes its stability under the applied read bias.
+
+Although the $45^\circ$ coordinate transformation is mathematically exact ($u = (V_Q - V_{Qb})/\sqrt{2}$, $v = (V_Q + V_{Qb})/\sqrt{2}$), simplified extraction methods that estimate SNM from selected curve separations may introduce geometric approximations. Such approximations require care when the butterfly lobes are strongly distorted or asymmetric. The proposed method instead searches directly for the largest admissible axis-aligned square in each lobe of the original voltage-transfer characteristics.
+
+\subsection{Machine Learning in VLSI Diagnosis and Domain Shift}
+Machine learning has been studied for semiconductor test, fault diagnosis, post-silicon validation, and yield optimization \cite{makris2018special, amrouch2022machine}. Venkatesan \emph{et al.} investigated deep neural networks for detecting and classifying faults from simulated SRAM circuit responses \cite{venkatesan2024sram}.
+
+This study tests matched-corner reference normalization for conventional classifiers of simulated SRAM defects. The feature comparison evaluates ratios and unnormalized inputs with the same reference values. The joint holdout withholds an operating corner and selected defect-parameter levels together.
+
+% ======================================================================
+
+\section{6T SRAM Circuit Architecture \& Physical Operations}
+\label{sec:circuit}
+
+\subsection{Transistor Sizing and Symmetrical Topology}
+The symmetric 6T SRAM benchmark uses generic \texttt{LEVEL=1} Shichman--Hodges MOSFET models with 180\,nm channel lengths. Nominal parameters are $V_{\mathrm{TO},n}=0.450$\,V, $KP_n=250\,\mu$A/V$^2$, and $\lambda_n=0.08$\,V$^{-1}$ for NMOS, and $V_{\mathrm{TO},p}=-0.450$\,V, $KP_p=100\,\mu$A/V$^2$, and $\lambda_p=0.10$\,V$^{-1}$ for PMOS. Both models use $\gamma=0.4$\,V$^{0.5}$, $\phi=0.7$\,V, and $t_{\mathrm{ox}}=4$\,nm. The \texttt{.TEMP} directive invokes the simulator's temperature-dependent device equations. FF scales $|V_{\mathrm{TO}}|$ by 0.90 and $KP$ by 1.10, while SS uses 1.10 and 0.90. These are heuristic global process settings. The supply is 1.0\,V nominal, with a 0.9--1.1\,V sweep. In Fig.~\ref{fig:cell_arch}, the inverter driven by $Q$ comprises $M_1$ and $M_4$ and drives $Q_b$. The inverter driven by $Q_b$ comprises $M_2$ and $M_3$ and drives $Q$. Access transistors $M_5$ and $M_6$ connect $Q$ to $BL$ and $Q_b$ to $\overline{BL}$, respectively.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.95\linewidth]{6T_SRAM_LTSPICE.jpg}
+\caption{Schematic of the symmetrical 180\,nm 6T SRAM cell implemented in LTspice under Hold configuration ($WL=0\,\text{V}$), showing cross-coupled inverters ($M_1$--$M_4$), access pass-gates ($M_5, M_6$), and internal storage nodes ($Q, Q_b$).}
+\label{fig:cell_arch}
+\end{figure}
+
+Device channel dimensions are sized against established memory stability criteria:
+\begin{itemize}
+    \item \textbf{Pull-down Driver NMOS ($M_3, M_4$):} $W_D = 720\,\text{nm}, L_D = 180\,\text{nm} \implies (W/L)_D = 4.0$.
+    \item \textbf{Access Pass-gate NMOS ($M_5, M_6$):} $W_{AX} = 540\,\text{nm}, L_{AX} = 180\,\text{nm} \implies (W/L)_{AX} = 3.0$.
+    \item \textbf{Pull-up PMOS ($M_1, M_2$):} $W_{\text{PU}} = 360\,\text{nm}, L_{\text{PU}} = 180\,\text{nm} \implies (W/L)_{\text{PU}} = 2.0$.
+\end{itemize}
+
+\textbf{Stability Design Criteria:}
+\begin{enumerate}
+    \item \textbf{Cell Ratio (CR):} The cell ratio is defined as the ratio of pull-down driver NMOS strength to access NMOS strength. For devices with identical channel lengths ($L = 180\,\text{nm}$) and identical nominal transistor parameters, the geometrical cell ratio is:
+    \begin{equation}
+    \text{CR} = \frac{(W/L)_{\text{driver}}}{(W/L)_{\text{access}}} = \frac{720\,\text{nm}}{540\,\text{nm}} = 1.333
+    \end{equation}
+    While values above $1.2$ are commonly targeted in 6T SRAM design heuristics to favor driver conduction over access conduction during read access, geometrical sizing alone does not independently guarantee read stability. Read stability depends on terminal biases, dynamic bitline precharge, supply voltage, and bias-dependent threshold voltages, including body effect in the access devices during bitline discharge. We characterize read stability using butterfly-curve read SNM (Section~\ref{sec:snm_extract}) and the simulated read-disturb bump ($V_{\text{bump}}=125.0\,\text{mV}$ at the nominal corner).
+    \item \textbf{Pull-up Ratio (PR):} To support writeability, the pull-up ratio satisfies the geometric sizing condition:
+    \begin{equation}
+    \text{PR} = \frac{(W/L)_{\text{pullup}}}{(W/L)_{\text{access}}} = \frac{360\,\text{nm}}{540\,\text{nm}} = 0.667 < 1.0
+    \end{equation}
+    Accounting for the nominal transconductance-parameter ratio $KP_p/KP_n = 100/250 = 0.40$, the pull-up-to-access strength-parameter ratio is approximately $0.267$. This sizing favors access-device conduction relative to the pull-up transistor during a write operation (with geometric Writability Ratio $\text{WR} = 1/\text{PR} = 1.50 > 1.0$). Actual writeability is verified through the simulated transient write-flip response.
+\end{enumerate}
+
+\subsection{Operational Baselines at Nominal Corner ($27^\circ\text{C}, 1.0\,\text{V}$)}
+Three distinct dynamic operations and two static DC characterizations are performed:
+\begin{enumerate}
+    \item \textbf{Hold Mode ($WL=0$, $BL=\overline{BL}=V_{DD}$):} The stored nominal row has $V(Q)=1.000$\,V, $V(Q_b)=0.000$\,V, and $I_{\mathrm{DDQ}}=4.2$\,nA. Current is sampled from the supply trace at 20\,ns; this alone does not demonstrate complete settling.
+    \item \textbf{Read 1 / Read 0 Mode:} Bitlines are precharged to $V_{DD}$ with $C_{\mathrm{BL}}=20$\,fF. During Read 1, high $Q$ turns on pull-down $M_4$. Asserting $WL$ allows $\overline{BL}$ to discharge through $M_6$ and $M_4$ via $Q_b$. The stored nominal mean differential swing is 224.8\,mV at the fixed 2.15\,ns strobe. Sense delay is separately defined by the first 100\,mV differential crossing relative to the wordline's 50\% rise; its nominal mean is 60.0\,ps. The stored nominal maximum read bump is 125.0\,mV.
+    \item \textbf{Write 1 / Write 0 Mode:} For Write 1, the drivers set $BL=V_{DD}$ and $\overline{BL}=0$. Asserting $WL$ turns on $M_6$, which pulls $Q_b$ down against pull-up $M_1$ and initiates regenerative flipping. The stored nominal mean delay across both write directions is 60.2\,ps.
+\end{enumerate}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.92\linewidth]{snm_butterfly_diagram.png}
+\caption{Healthy-cell hold-mode butterfly curves from the nominal LTspice DC sweep ($V_{DD}=1.0\,\text{V}$, $T=27^\circ\text{C}$, $\mathrm{WL}=0$). Both extracted squares have a side length of 470.06\,mV, matching the hold SNM in Table~\ref{tab:snm_val}.}
+\label{fig:butterfly}
+\end{figure}
+
+\subsection{Numerical Inscribed-Square SNM Butterfly Extraction}
+\label{sec:snm_extract}
+To measure Static Noise Margin, dedicated DC testbenches are executed where the feedback loop is opened in SPICE by duplicating the cell core. A DC voltage sweep is applied from $0\,\text{V}$ to $V_{DD}$ in $1.0\,\text{mV}$ increments to trace the forward and reverse Voltage Transfer Characteristics: $V(Q_b) = f(V_Q)$ and $V(Q) = g(V_{Q_b})$.
+
+Our extraction engine evaluates the piecewise characteristics directly via numerical interpolation. For the upper-left lobe (Lobe 1), the maximum inscribed square side length $s_1$ satisfies:
+\begin{equation}
+s_1 = \max_{t \in [0, V_{DD}], \, s \ge 0} s \quad \text{s.t.} \quad f(g(t) + s) \ge t + s
+\label{eq:snm_lobe1}
+\end{equation}
+and dually for the lower-right lobe (Lobe 2):
+\begin{equation}
+s_2 = \max_{t \in [0, V_{DD}], \, s \ge 0} s \quad \text{s.t.} \quad g(f(t) + s) \ge t + s
+\label{eq:snm_lobe2}
+\end{equation}
+yielding $\mathrm{SNM}=\min(s_1,s_2)$. The implementation samples 4,001 candidate positions and uses 50 bisection steps with piecewise-linear interpolation. Thus the continuous expressions describe the geometric objective, not an exact finite-grid solution for arbitrary curves. A zero result indicates that no positive lobe square was found under these assumptions; curve integrity must be assessed before assigning a physical failure mechanism.
+
+Table~\ref{tab:snm_val} compares numerical results with rounded reference values recorded in the project's manual checks (470.00\,mV in Hold and 263.70\,mV in Read). These differences are consistency checks, not independent analytical error bounds or guarantees of sub-millivolt physical accuracy. Interpolation and the finite search grid limit resolution. Separate lobe evaluation permits asymmetric VTCs; monotonicity and curve-integrity assumptions must still be checked for faulty configurations.
+
+\begin{table}[t]
+\centering
+\caption{SNM Extraction Consistency with Recorded Reference Values}
+\label{tab:snm_val}
+\resizebox{\columnwidth}{!}{
+\begin{tabular}{lcccc}
+\toprule
+\textbf{Operating Mode} & \textbf{Lobe 1 [mV]} & \textbf{Lobe 2 [mV]} & \textbf{SNM [mV]} & \textbf{Difference vs Reference} \\
+\midrule
+\textbf{Hold Mode} & 470.06 & 470.06 & \textbf{470.06} & $+0.06\,\text{mV}$ \\
+\textbf{Read Mode} & 263.69 & 263.69 & \textbf{263.69} & $-0.01\,\text{mV}$ \\
+\bottomrule
+\end{tabular}
+}
+\end{table}
+
+% ======================================================================
+
+\section{Parametric Fault Taxonomy \& Multi-Corner Simulation Matrix}
+\label{sec:faults}
+
+\subsection{Parametric Defect Taxonomy and Severity Tiers}
+We implement a five-class defect taxonomy directly mapped to physical failure mechanisms in scaled CMOS memories via automated SPICE netlist mutation:
+\begin{enumerate}
+    \item \textbf{Class 0 (Healthy Baseline):} The unmodified cell at each operating corner, denoted $S_0$. The healthy target and reference are run separately with the same deterministic circuit and settings.
+    \item \textbf{Class 1 (Resistive Open Defect):} Models partial via/contact voids or metal electromigration in the access path. Injected as a series resistance $R_{\text{open}}$ on the bitline side of access pass-gate $M_5$ or $M_6$ across six severity tiers ($S_1$ to $S_6$):
+    \begin{equation}
+    R_{\text{open}} \in \{0.2, 0.5, 1, 2, 5, 10\}\,\text{k}\Omega
+    \end{equation}
+    \item \textbf{Class 2 (Bridging Defect):} Models inter-layer dielectric breakdown or metallic sliver shorts bridging the two internal complementary storage nodes. Injected as a parallel shunt resistor $R_{\text{bridge}}$ between nodes $Q$ and $Q_b$ across five severity tiers ($S_1$ to $S_5$):
+    \begin{equation}
+    R_{\text{bridge}} \in \{0.5, 1, 2, 5, 10\}\,\text{k}\Omega
+    \end{equation}
+    \item \textbf{Class 3 ($V_{\text{th}}$ Storage Pair Drift):} Models NBTI/PBTI interface-state trapping and channel hot-carrier degradation in the cross-coupled inverters. Injected by shifting $|V_{\text{TO}}|$ symmetrically across inverter transistors $M_1$--$M_4$ across six tiers ($S_1$ to $S_6$, $+5\%$ to $+30\%$, representing $22.5\text{--}135\,\text{mV}$ shifts at TT, without a stress-time aging calibration):
+    \begin{equation}
+    \Delta V_{\text{th,store}} \in \{5,10,15,20,25,30\}\%
+    \end{equation}
+    For PMOS pull-up devices ($M_1, M_2$), a $+x\%$ shift denotes an increase in magnitude $|V_{\text{th}}|$, scaling $V_{\text{TO},p}$ more negative (from $-0.450\,\text{V}$ to $-0.585\,\text{V}$), thereby compressing drive current.
+    \item \textbf{Class 4 ($V_{\text{th}}$ Access Pair Drift):} Models pass-gate dielectric charge trapping on access devices $M_5$ and $M_6$. Injected by shifting $V_{\text{TO},n}$ symmetrically on $M_5/M_6$ across six severity tiers ($S_1$ to $S_6$):
+    \begin{equation}
+    \Delta V_{\text{th,access}} \in \{5,10,15,20,25,30\}\%
+    \end{equation}
+\end{enumerate}
+The severity tiers $S_1$ through $S_6$ map directly to discrete physical defect parameters: for Class 1, $S_1=0.2\,\text{k}\Omega$ to $S_6=10\,\text{k}\Omega$; for Class 2, $S_1=500\,\Omega$ to $S_5=10\,\text{k}\Omega$ (bridging terminates at $S_5$, so $S_6$ contains no bridging instances); and for Classes 3 and 4, $S_1=+5\%$ to $S_6=+30\%$.
+
+\subsection{45-Corner Process-Voltage-Temperature (PVT) Operating Envelope \& Simulation Matrix}
+To evaluate operational variations across the operating envelope, a 45-corner Process-Voltage-Temperature (PVT) matrix is constructed:
+\begin{itemize}
+    \item \textbf{Process Corners (3):} Typical-Typical (TT: nominal $V_{\text{TO},n} = 0.450\,\text{V}$, $KP_n = 250\,\mu\text{A}/\text{V}^2$, $V_{\text{TO},p} = -0.450\,\text{V}$, $KP_p = 100\,\mu\text{A}/\text{V}^2$), Fast-Fast (FF: $V_{\text{TO},n} = 0.405\,\text{V}$, $V_{\text{TO},p} = -0.405\,\text{V}$, $KP \times 1.10$), and Slow-Slow (SS: $V_{\text{TO},n} = 0.495\,\text{V}$, $V_{\text{TO},p} = -0.495\,\text{V}$, $KP \times 0.90$).
+    \item \textbf{Supply Voltages ($V_{DD}$, 3):} $0.9\,\text{V}$ ($-10\%$), $1.0\,\text{V}$ (nominal), $1.1\,\text{V}$ ($+10\%$).
+    \item \textbf{Temperatures ($T$, 5):} $-40^\circ\text{C}$ (industrial cold), $0^\circ\text{C}$, $27^\circ\text{C}$ (room nominal), $75^\circ\text{C}$, $125^\circ\text{C}$ (worst-case automotive thermal).
+\end{itemize}
+Combining 3 process corners $\times$ 15 Voltage-Temperature corners yields 45 distinct PVT corners without inter-device skew (FS/SF). Every corner contains 30 deterministic sample configurations (1 Healthy, 12 Resistive Open sweeps [6 on $M_5$, 6 on $M_6$], 5 Bridging sweeps, 6 Storage $V_{\text{th}}$ sweeps, and 6 Access $V_{\text{th}}$ sweeps), yielding:
+\begin{equation}
+N_{\text{total}} = 30 \times 45 = 1{,}350 \text{ simulated dataset rows}
+\end{equation}
+For each of the 1,350 instances, our automated multithreaded simulation runner executes 7 independent SPICE operational decks (Hold, Write 1, Write 0, Read 1, Read 0, SNM Hold DC, and SNM Read DC), totaling \textbf{9,450 SPICE runs (6,750 transient and 2,700 DC)}. In addition, for each of the 45 corners, a dedicated healthy reference simulation is executed under identical environmental and process parameters (315 additional runs, bringing total SPICE simulations to 9,765) to provide the per-corner normalization baseline. Waveforms are parsed for feature extraction; retained raw outputs are needed for independent measurement checks.
+
+\subsection{Data Handling, Numerical Imputation, and Sensitivity to Solver Timeouts}
+\label{sec:timeouts}
+The dataset marks 1,327 of 1,350 rows as converged: 450/450 FF, 449/450 SS, and 428/450 TT. The other 23 rows are configuration--corner observations with one or more numerical or extraction failures, not necessarily 23 transient time-step failures. Nonmonotonic SNM traces may indicate distorted responses, but that warning alone does not establish physical loss of bistability.
+
+The generator substitutes finite fallback values when extraction fails: unavailable write or sense delays may become 20,000\,ps (20\,ns), missing swings or SNM may become zero, and unavailable hold current may become $10I_{\mathrm{DDQ,ref}}$. These encode missing measurements or censoring and must not be interpreted as measured fault physics. Averaging over only available read/write directions may also mask a failed operation. A complete 34-column CSV with no NaNs is therefore not proof of complete valid measurements.
+
+The primary LOCO comparison uses all 1,350 rows. For the converged-only comparison, we exclude the 23 rows marked nonconverged before forming the 45 folds, so both training and test sets use only the remaining 1,327 rows. On these same folds, the raw-feature RF achieves 75.28\% accuracy (999/1,327), 65.55\% balanced accuracy, 63.01\% macro-F1, and 43.33\% worst-corner accuracy. The RF with the normalized feature set achieves 99.70\% accuracy (1,323/1,327), 99.70\% balanced accuracy, and 99.76\% macro-F1, with 43 perfect corners and 90.00\% worst-corner accuracy. The stored convergence flag retains the healthy row with the rejected read-SNM sweep at TT, 0.9\,V, and $0^\circ$C (Section~\ref{sec:dispersion}). Section~\ref{sec:loco_results} reports the separate 44-corner check that excludes that corner from training and testing.
+
+% ======================================================================
+
+\section{Physics-Normalized Feature Engineering}
+\label{sec:features}
+
+\subsection{Extracted Dynamic and Static Features}
+For every cell instance $i$ simulated at corner $c = (\text{Process}, V_{DD}, T)$, we extract dynamic transient metrics and static margin metrics:
+\begin{itemize}
+    \item \textbf{Timing Delays:} $t_{\text{write}}$ (time from $50\%$ $WL$ rise until internal node reaches $0.5 V_{DD}$) and $t_{\text{sense}}$ (time to develop $\Delta V_{\text{BL}}$).
+    \item \textbf{Currents \& Voltages:} $I_{\text{DDQ}}$ (quiescent standby current), $I_{\text{write,peak}}$ (peak switching current), $\Delta V_{\text{BL}}$ (bitline strobe differential), and $V_{\text{bump}}$ (internal read disturbance).
+    \item \textbf{Stability Margins:} $\text{SNM}_{\text{hold}}$, $\text{SNM}_{\text{read}}$, asymmetry $\Delta \text{SNM}$, and binary stability pass flags.
+\end{itemize}
+
+\subsection{Formulation of Reference and Internal Ratios}
+At each operating corner, a separate simulation of the healthy reference provides the denominator for target-cell measurements. These reference measurements are available at inference, including at the corner withheld from classifier training. The reference-normalized features are
+\begin{align}
+\text{iddq\_norm} &= \frac{I_{\text{DDQ,meas}}(c)}{I_{\text{DDQ,ref}}(c)} \\
+\text{t\_write\_norm} &= \frac{t_{\text{write,meas}}(c)}{t_{\text{write,ref}}(c)} \\
+\text{dv\_bl\_norm} &= \frac{\Delta V_{\text{BL,meas}}(c)}{\Delta V_{\text{BL,ref}}(c)} \\
+\text{snm\_hold\_norm} &= \frac{\text{SNM}_{\text{hold,meas}}(c)}{\text{SNM}_{\text{hold,ref}}(c)} \\
+\text{snm\_read\_norm} &= \frac{\text{SNM}_{\text{read,meas}}(c)}{\text{SNM}_{\text{read,ref}}(c)}
+\end{align}
+The feature set also includes three internal ratios.
+\begin{align}
+\text{read\_write\_delay\_ratio} &= \frac{t_{\text{sense}}}{t_{\text{write}}}, \\
+\text{snm\_ratio} &= \frac{\text{SNM}_{\text{read}}}{\text{SNM}_{\text{hold}}} \\
+\text{dv\_bl\_vdd\_ratio} &= \frac{\Delta V_{\text{BL}}}{V_{DD}}
+\end{align}
+
+The implemented reference denominators are floored at $10^{-4}\,\mu$A for current, 1\,ps for write delay, 1\,mV for swing, and 0.05\,V for each SNM. The internal delay and SNM ratios use denominator floors of 1\,ps and $10^{-4}$\,V. Rounding occurs at several extraction stages, so ratios reconstructed from the rounded CSV need not reproduce every stored normalized value. These regularizers and the fallback policy in Section~\ref{sec:timeouts} matter near zero responses.
+
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{fig1_feature_dispersion_comparison.png}
+\caption{Cross-corner dispersion for a fixed 5\,k$\Omega$ access-path open. $M_5$ and $M_6$ are evaluated separately using 43 and 41 observations flagged as converged, respectively.}
+\label{fig:dispersion}
+\end{figure}
+
+\subsection{Cross-Corner Feature Dispersion}
+\label{sec:dispersion}
+Table~\ref{tab:spread_comp} includes 44 healthy read-SNM ratios equal to one and a zero at TT, 0.9\,V, and $0^\circ$C. The zero is the fallback for a rejected target sweep. The denominator uses the estimate from the flagged reference sweep. The CSV records target values and ratios, so dividing the two positive targets by their ratios at this corner recovers a reference denominator of approximately 234.7\,mV. Paired LTspice 24.1.9 reruns yielded identical VTCs and the same extraction estimate of 234.7\,mV. Both traces had a 106\,mV nonmonotonic excursion, above the 5\,mV integrity threshold. The healthy row is marked converged, so its zero accounts for the entire 15.25\% normalized CV across all healthy rows and 15.61\% among those marked converged. The full healthy set also includes a current fallback and a non-unit write-delay ratio.
+
+Figure~\ref{fig:dispersion} and Table~\ref{tab:spread_comp} compare the raw and stored normalized features for a fixed 5\,k$\Omega$ open using matched rows at each injection site. For $M_5$, normalization reduces write-delay CV from 15.05\% to 3.66\% and bitline-swing CV from 36.38\% to 2.28\%. For $M_6$, the corresponding changes are 17.28\% to 2.50\% and 37.01\% to 2.30\%. The mean write-delay ratio is 1.311 for $M_5$ and 1.382 for $M_6$. At both sites the mean bitline-swing ratio is 0.978, and the current and hold-SNM ratios equal one.
+
+Both open-defect subsets contain a zero read-SNM ratio at TT, 0.9\,V, and $0^\circ$C. Omitting that corner reduces the normalized read-SNM CV from 15.65\% to 1.00\% for $M_5$ (42 rows) and from 16.04\% to 1.03\% for $M_6$ (40 rows). The mean read-SNM ratio is then 0.998 at both sites.
+
+\begin{table}[t]
+\centering
+\caption{Cross-Corner Normalized Means and Feature CVs}
+\label{tab:spread_comp}
+\newcommand{\dispersionentry}[3]{\shortstack{$#1$\\$#2\to#3$}}
+\resizebox{\columnwidth}{!}{
+\begin{tabular}{lcccc}
+\toprule
+& \multicolumn{2}{c}{Healthy} & \multicolumn{2}{c}{5\,k$\Omega$ open}\\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}
+Feature & All (45) & Converged (43) & $M_5$ (43) & $M_6$ (41)\\
+\midrule
+$I_{\mathrm{DDQ}}$ & \dispersionentry{1.200}{197.59}{111.80} & \dispersionentry{1.000}{139.95}{0.00} & \dispersionentry{1.000}{148.33}{0.00} & \dispersionentry{1.000}{142.69}{0.00}\\
+\addlinespace
+$t_{\mathrm{write}}$ & \dispersionentry{1.005}{18.30}{3.49} & \dispersionentry{1.000}{18.53}{0.00} & \dispersionentry{1.311}{15.05}{3.66} & \dispersionentry{1.382}{17.28}{2.50}\\
+\addlinespace
+$\Delta V_{\mathrm{BL}}$ & \dispersionentry{1.000}{38.50}{0.00} & \dispersionentry{1.000}{38.83}{0.00} & \dispersionentry{0.978}{36.38}{2.28} & \dispersionentry{0.978}{37.01}{2.30}\\
+\addlinespace
+$\mathrm{SNM}_{\mathrm{hold}}$ & \dispersionentry{1.000}{12.40}{0.00} & \dispersionentry{1.000}{12.31}{0.00} & \dispersionentry{1.000}{12.49}{0.00} & \dispersionentry{1.000}{12.62}{0.00}\\
+\addlinespace
+$\mathrm{SNM}_{\mathrm{read}}$ & \dispersionentry{0.978}{22.10}{15.25} & \dispersionentry{0.977}{22.26}{15.61} & \dispersionentry{0.975}{22.54}{15.65} & \dispersionentry{0.974}{22.74}{16.04}\\
+\bottomrule
+\end{tabular}
+}
+\par\smallskip
+{\footnotesize The top value is the mean normalized ratio. The bottom values are raw $\to$ normalized CVs (\%). CV is $100s/\bar{x}$, with sample standard deviation $s$ using $n-1$ ($\mathrm{ddof}=1$). Parentheses give corner counts. The healthy converged subset includes the flagged zero read-SNM entry.}
+\end{table}
+
+% ======================================================================
+
+\section{Experimental Results \& Cross-PVT Evaluation}
+\label{sec:results}
+
+\subsection{Evaluation Protocols}
+In leave-one-corner-out (LOCO) evaluation, each fold trains on 44 corners (1,320 observations) and tests the remaining corner (30 observations). The 45 folds cover all sampled combinations of process setting, supply voltage, and temperature. Fault parameters and injection targets recur across the training and test corners. Sections~\ref{sec:loso} and~\ref{sec:joint} also evaluate held-out fault parameters.
+
+\subsection{Evaluated Models}
+We benchmark four classical machine learning classifiers spanning ensemble, decision-tree, and linear architectures, implemented using Scikit-learn \cite{pedregosa2011scikit}:
+\begin{itemize}
+    \item \textbf{Random Forest (RF):} 100 estimators, max depth 10, random state 42.
+    \item \textbf{HistGradientBoosting (HistGB):} 100 iterations, max depth 6, random state 42.
+    \item \textbf{Decision Tree (DT):} Max depth 8, random state 42.
+    \item \textbf{Logistic Regression:} L2-regularized classifier, max 1,000 iterations, random state 42. The 45-corner benchmark script does not apply feature standardization; scaling and convergence effects limit architectural comparisons.
+\end{itemize}
+
+The full-data benchmark compares 12 raw features (five base measurements, peak write current, sense delay, read bump, and four status flags) with eight ratio features plus the same four flags. It is not a one-to-one normalization-only comparison; the matched five-feature ablation below controls that distinction. Accuracy is pooled across held-out rows. Balanced accuracy is mean class recall, and macro-F1 is mean per-class F1. Class counts are 45 healthy, 540 open, 225 bridge, and 270 in each threshold-shift class. Equal 30-row corner sizes make pooled accuracy equal the mean of fold accuracies. Population standard deviations ($\mathrm{ddof}=0$) across the 45 folds describe variation across correlated operating conditions, not confidence intervals over independent devices. No nested tuning or independent-device replication is claimed.
+
+\begin{table*}[t]
+\centering
+\caption{Leave-One-Corner-Out Diagnostic Performance Across 45 PVT Corners}
+\label{tab:loco_master}
+\resizebox{\textwidth}{!}{
+\begin{tabular}{lcccccc}
+\toprule
+\multirow{2}{*}{\textbf{Model Architecture}} & \multicolumn{2}{c}{\textbf{Raw Features}} & \multicolumn{2}{c}{\textbf{Normalized Feature Set}} & \textbf{Generalization} & \textbf{Worst-Corner Floor} \\
+\cmidrule(lr){2-3} \cmidrule(lr){4-5}
+& \textbf{LOCO Mean $\pm$ Std} & \textbf{[Min, Max]} & \textbf{LOCO Mean $\pm$ Std} & \textbf{[Min, Max]} & \textbf{Gain (pp)} & \textbf{(Raw $\to$ normalized)} \\
+\midrule
+\textbf{Random Forest} & $75.11\% \pm 14.15\%$ & [50.0\%, 96.7\%] & \textbf{99.33\%} $\pm$ \textbf{1.94\%} & [\textbf{90.0\%}, 100.0\%] & \textbf{24.22} & $50.00\% \to \mathbf{90.00\%}$ \\
+\textbf{HistGradientBoosting} & $77.56\% \pm 15.21\%$ & [40.0\%, 100.0\%] & \textbf{99.41\%} $\pm$ \textbf{2.14\%} & [\textbf{86.7\%}, 100.0\%] & \textbf{21.85} & $40.00\% \to \mathbf{86.67\%}$ \\
+\textbf{Decision Tree} & $73.56\% \pm 12.42\%$ & [36.7\%, 96.7\%] & \textbf{98.44\%} $\pm$ \textbf{5.60\%} & [\textbf{63.3\%}, 100.0\%] & \textbf{24.89} & $36.67\% \to \mathbf{63.33\%}$ \\
+\textbf{Logistic Regression} & $80.59\% \pm 9.14\%$ & [60.0\%, 96.7\%] & \textbf{86.89\%} $\pm$ \textbf{7.08\%} & [\textbf{60.0\%}, 96.7\%] & \textbf{6.30} & $60.00\% \to \mathbf{60.00\%}$ \\
+\bottomrule
+\end{tabular}
+}
+\end{table*}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.98\linewidth]{fig2_cross_pvt_loco_accuracy.png}
+\caption{Cross-PVT diagnostic accuracy comparison across models under LOCO evaluation across all 45 PVT corners (1,350 simulated SPICE samples). The normalized feature set increases pooled accuracy for all four classifiers.}
+\label{fig:loco_bars}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.98\linewidth]{fig3_rf_pvt_corner_heatmap.png}
+\caption{Per-corner LOCO classification accuracy for Random Forest across the 45-corner PVT grid (TT, FF, SS process panels): The normalized feature set yields accuracy $\ge 90.00\%$ across all supply voltages ($0.9\,\text{V}$ to $1.1\,\text{V}$) and temperatures ($-40^\circ\text{C}$ to $125^\circ\text{C}$), achieving 100.0\% accuracy on 39 of 45 corners.}
+\label{fig:rf_heatmap}
+\end{figure}
+
+\subsection{Cross-PVT LOCO Diagnostic Results}
+\label{sec:loco_results}
+Table~\ref{tab:loco_master} and Fig.~\ref{fig:loco_bars} summarize the 45-corner LOCO results.
+
+\begin{enumerate}
+    \item \textbf{Raw-feature performance.} RF mean LOCO accuracy is 75.11\%, with a 50.00\% floor at TT and SS, 0.9\,V, $-40^\circ$C. Similar delay changes for access-path resistance and threshold shifts can contribute to confusion between those classes.
+    \item \textbf{Reference-normalized performance.} RF accuracy reaches 99.33\% (1,341/1,350), a gain of 24.22 percentage points, and its worst-corner accuracy rises from 50.00\% to 90.00\%. HistGB reaches 99.41\% (1,342/1,350), a gain of 21.85 points, and its worst-corner accuracy rises from 40.00\% to 86.67\%. RF and HistGB classify every observation correctly at 39 and 40 corners, respectively.
+    \item \textbf{Classifier Comparison:} Decision Tree accuracy rises from 73.56\% to 98.44\%, whereas the implemented Logistic Regression rises from 80.59\% to 86.89\%. These are results for the stated configurations. The unstandardized linear model is not a sufficient basis for claiming that nonlinear architectures are intrinsically required.
+\end{enumerate}
+
+To check sensitivity to the flagged read sweeps in Section~\ref{sec:dispersion}, we started with all 1,350 rows and omitted the 30 observations at TT, 0.9\,V, and $0^\circ$C before forming the LOCO folds. The normalized 12-feature RF achieved 99.32\% (1,311/1,320) across the remaining 44 corners. In a separate 45-corner check, removing the normalized read SNM, read-to-hold SNM ratio, and combined bistability flag gave 99.56\% (1,344/1,350) with the same RF settings.
+
+\subsection{Controlled Normalization Operator Ablation}
+The first five rows of Table~\ref{tab:ablation} compare representations of the same five base measurements on the same 45 LOCO folds. The raw-plus-reference control concatenates the five target values and five unnormalized values from the designated healthy row at that corner. Subtraction, log-ratio, and ratio use the same healthy row, including at the held-out corner. The healthy row serves as its own reference in this comparison.
+
+Configurations A--E use \texttt{max\_features=2}, including the 10-input raw-plus-reference control (B). This matches the RF default for the five-input configurations. For the ratio and log-ratio, a denominator with magnitude at most $10^{-12}$ is replaced by $10^{-12}$, and the resulting ratio is floored at $10^{-12}$. The eight-ratio and twelve-feature models in the table use the dedicated simulated references and denominator floors from Section~\ref{sec:features}.
+
+\begin{table}[t]
+\centering
+\caption{Controlled Feature Normalization Ablation Under 45-Corner LOCO}
+\label{tab:ablation}
+\resizebox{\columnwidth}{!}{
+\begin{tabular}{lcccc}
+\toprule
+\textbf{Feature Configuration} & \textbf{LOCO Acc} & \textbf{Balanced Acc} & \textbf{Macro-F1} & \textbf{Worst Corner} \\
+\midrule
+A. Raw (5) & $73.48\%$ & $62.56\%$ & $61.00\%$ & $36.67\%$ \\
+B. Raw + reference (10) & $76.74\%$ & $64.30\%$ & $63.34\%$ & $36.67\%$ \\
+C. Difference (5) & $98.52\%$ & $98.63\%$ & $98.71\%$ & $80.00\%$ \\
+D. Log-ratio (5) & $99.04\%$ & $99.04\%$ & $99.09\%$ & $83.33\%$ \\
+E. Ratio (5) & $99.11\%$ & $99.11\%$ & $99.15\%$ & $83.33\%$ \\
+\midrule
+F. Ratios only (8) & \textbf{99.48\%} & \textbf{99.15\%} & \textbf{99.20\%} & \textbf{90.00\%} \\
+G. Ratios and flags (12) & \textbf{99.33\%} & \textbf{99.04\%} & \textbf{99.07\%} & \textbf{90.00\%} \\
+H. Flags only (4) & $57.70\%$ & $41.59\%$ & $36.60\%$ & $30.00\%$ \\
+\bottomrule
+\end{tabular}
+}
+\end{table}
+
+For the RF in Table~\ref{tab:ablation}, adding the raw reference increases pooled accuracy by 3.26 percentage points. Forming ratios from the same inputs adds 22.37 points over configuration B and 0.59 points over subtraction. For a separable response $X(i,c)=a(c)b(i)$, division by a healthy reference cancels $a(c)$. Subtraction retains that factor. When the defect effect varies with $c$, dispersion can remain after normalization.
+
+In a separate sensitivity run, we use the same 10 raw target and reference inputs and the same LOCO folds with default square-root feature sampling (\texttt{max\_features=sqrt}). This supplementary configuration achieves 79.56\% pooled accuracy.
+
+\subsection{Parametric-Only Diagnosis Without Functional Status Flags}
+Removing the four explicit functional flags leaves eight ratio features. Of all 1,305 faulty observations, 1,009 (77.32\%) pass all four checks. Every tested bridge fails at least one check. Continuous measurements and fallback delays can also encode functional failures, so the aggregate flag-removal result does not measure accuracy on the subset that passes screening.
+
+Table~\ref{tab:ablation} reports 99.48\% accuracy, 99.15\% balanced accuracy, and 99.20\% macro-F1 for the eight-ratio model. Figure~\ref{fig:confusion_matrix}, by contrast, is the full 12-feature RF model, whose class recalls are:
+\begin{itemize}
+    \item \textbf{Class 0 (Healthy Baseline).} Recall is 97.78\% (44/45) for healthy targets matched to the deterministic reference. Both use the same circuit and operating conditions in separate runs, so this score measures recognition of matched healthy targets. The false positive occurs at TT, $0^\circ$C, 1.0\,V, in a row flagged as nonconverged.
+    \item \textbf{Class 1 (Resistive Opens):} $99.63\%$ (538 of 540 correct; 1 misattributed as healthy and 1 as storage $V_{\text{th}}$ drift).
+    \item \textbf{Class 2 (Bridging Faults):} \textbf{100.0\%} (225 of 225 correct, zero errors).
+    \item \textbf{Class 3 (Storage $V_{\text{th}}$ Drift):} $99.26\%$ (268 of 270 correct; 2 misattributed as access $V_{\text{th}}$ drift).
+    \item \textbf{Class 4 (Access $V_{\text{th}}$ Drift):} $98.52\%$ (266 of 270 correct; 3 misattributed as opens, 1 as storage $V_{\text{th}}$ drift).
+\end{itemize}
+The full model makes nine errors over 1,350 test observations. The eight-ratio model makes seven errors, compared with 571 for the four-flag model (57.70\% accuracy).
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.88\linewidth]{fig5_confusion_matrix.png}
+\caption{Pooled cross-PVT LOCO confusion matrix across all 45 corners (1,350 simulated SPICE samples) for the Random Forest classifier. Exactly 9 total misclassifications occur ($1341/1350 = 99.33\%$ overall accuracy).}
+\label{fig:confusion_matrix}
+\end{figure}
+
+\subsection{Leave-One-Severity-Out (LOSO)}
+\label{sec:loso}
+For each fault class, we rank the parameter values in ascending numerical order. An $S_1$ fold therefore tests the weakest opens (200\,$\Omega$) and smallest threshold shifts (+5\%), as well as the strongest bridges (500\,$\Omega$). We train on healthy rows and faulty rows at the other ranks. Accuracy is computed only on faulty rows at the held-out rank because the healthy rows were used for fitting.
+
+\begin{table}[t]
+\centering
+\caption{Parameter Holdout Accuracy on Faulty Observations}
+\label{tab:loso_master}
+\begin{tabular}{lrrl}
+\toprule
+Rank & Fault rows & Accuracy & Boundary status\\
+\midrule
+$S_1$ & 225 & 88.89\% & All classes: boundary\\
+$S_2$ & 225 & 99.11\% & All classes: interior\\
+$S_3$ & 225 & 99.11\% & All classes: interior\\
+$S_4$ & 225 & 99.56\% & All classes: interior\\
+$S_5$ & 225 & 100.00\% & Bridge: boundary\\
+$S_6$ & 180 & 100.00\% & No bridges; boundary\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+For $S_2$--$S_4$, training includes values on both sides of each held-out parameter. At $S_5$, bridges reach their weakest tested value while the other classes remain interior. At $S_6$, only opens and the two threshold-shift classes are represented. At $S_1$, 200 of 225 fault labels are correct (88.89\%). Of the 25 errors, 21 are on the 200\,$\Omega$ opens, which score 69/90 (76.67\%). The +5\% storage and access threshold shifts score 44/45 and 42/45, respectively, and the 500\,$\Omega$ bridges score 45/45.
+
+\subsection{Sensitivity to Row-Wise Feature Noise}
+\label{sec:tolerance}
+The feature-perturbation experiment applies a row-wise multiplicative perturbation to all eight ratio features:
+\begin{equation}
+\widetilde z_{ij}=z_{ij}(1+\epsilon_i),\qquad
+\epsilon_i\sim\mathcal N(0,\sigma^2).
+\end{equation}
+The same scalar $\epsilon_i$ is shared across features of row $i$, including three internal ratios that do not use a healthy reference. Gaussian draws use seed 42, with $\sigma$ from 0 to 0.15. Both training and test rows are perturbed before LOCO fitting, and a classifier is retrained for each noise level.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.88\linewidth]{fig6_reference_mismatch_sensitivity.png}
+\caption{Row-wise feature perturbation on all 1,350 rows. Training and testing are perturbed, with a model refitted at each $\sigma$. Curves show overall accuracy, balanced accuracy, and worst-corner accuracy. Gaussian $\sigma$ is a standard deviation, not a bounded error interval.}
+\label{fig:ref_mismatch}
+\end{figure}
+
+At $\sigma=1\%$ and 2\%, pooled accuracy is 97.85\% and 96.89\%, respectively. At 5\%, it is 94.22\%, while balanced accuracy is only 78.11\%. At 15\%, pooled accuracy is 90.67\%, balanced accuracy is 74.56\%, and worst-corner accuracy is 56.67\%. The imbalance makes overall accuracy alone an incomplete robustness measure. Only one random realization per level is reported; no confidence interval is inferred.
+
+These results describe refitting under matched training and test noise distributions. Reference mismatch and deployment-only calibration errors require separate measurements or simulations.
+
+\subsection{Joint PVT and Defect Parameter Holdout}
+\label{sec:joint}
+Each fold withholds one operating corner and excludes ranks $S_3$ and $S_4$ from the other 44 corners. Training uses the healthy tier $S_0$ and the available fault ranks $S_1$, $S_2$, $S_5$, and $S_6$. Testing uses only faulty observations at $S_3$ and $S_4$ from the withheld corner. The RF using eight ratio features correctly classifies 446 of 450 observations (99.11\% accuracy and 99.03\% balanced accuracy). This test evaluates interpolation at withheld fault-parameter levels and an operating-corner combination absent from training.
+
+% ======================================================================
+
+\section{Model Interpretability via Tree SHAP}
+\label{sec:shap}
+
+Tree SHAP \cite{lundberg2017unified} attributes class-probability outputs of the full-data RF fit on 1,350 rows. The same rows are used for attribution. For each feature and class output, we average the absolute SHAP value over all observations. The global value averages those class-specific means across the five outputs, including Class 0. This analysis describes the fitted model.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.98\linewidth]{fig4_shap_summary.png}
+\caption{Global mean absolute SHAP values for the full-data Random Forest. The mean is taken over 1,350 observations and all five class outputs.}
+\label{fig:shap_global}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.98\linewidth]{fig4b_shap_class_importance.png}
+\caption{Mean absolute SHAP values by class output on the 1,350 simulated observations, including Class 0 (healthy).}
+\label{fig:shap_class}
+\end{figure}
+
+\subsection{Global Feature Importance Ranking}
+As shown in Fig.~\ref{fig:shap_global} and Table~\ref{tab:shap_vals}:
+\begin{enumerate}
+    \item \textbf{Normalized Write Delay ($\text{t\_write\_norm}$, Mean $|SHAP| = 0.0789$):} Ranks first by global mean absolute SHAP in the fitted Random Forest.
+    \item \textbf{Normalized Bitline Discharge ($\text{dv\_bl\_norm}$, Mean $|SHAP| = 0.0776$):} Second most influential metric, capturing access pass-gate transconductance and read-discharge current drive.
+    \item \textbf{Normalized Read SNM ($\text{snm\_read\_norm}$, Mean $|SHAP| = 0.0567$):} The attribution describes the stored feature, including zeros from flagged read sweeps. After omitting TT, 0.9\,V, and $0^\circ$C from the fit and attribution set, this feature still ranks third (0.0613).
+    \item \textbf{Bitline to Supply Ratio ($\text{dv\_bl\_vdd\_ratio}$, Mean $|SHAP| = 0.0269$):} Dimensionless ratio of bitline swing to supply voltage.
+    \item \textbf{Normalized Hold SNM ($\text{snm\_hold\_norm}$, Mean $|SHAP| = 0.0263$):} Decouples storage inverter degradation from access transistor shifts.
+    \item \textbf{Normalized Standby Current ($\text{iddq\_norm}$, Mean $|SHAP| = 0.0249$):} Describes sampled supply-current signatures; these attributions do not isolate individual leakage mechanisms.
+\end{enumerate}
+
+\begin{table}[t]
+\centering
+\caption{Top Features by Mean Absolute SHAP Value (1,350 Simulated Observations)}
+\label{tab:shap_vals}
+\resizebox{\columnwidth}{!}{
+\begin{tabular}{lcccccc}
+\toprule
+\textbf{Feature Name} & \textbf{Global} & \textbf{Class 0} & \textbf{Class 1} & \textbf{Class 2} & \textbf{Class 3} & \textbf{Class 4} \\
+\midrule
+\texttt{t\_write\_norm} & 0.0789 & 0.0477 & 0.0988 & 0.0750 & 0.1078 & 0.0653 \\
+\texttt{dv\_bl\_norm} & 0.0776 & 0.0335 & 0.1414 & 0.0526 & 0.0701 & 0.0906 \\
+\texttt{snm\_read\_norm} & 0.0567 & 0.0090 & 0.1245 & 0.0024 & 0.0315 & 0.1159 \\
+\texttt{dv\_bl\_vdd\_ratio} & 0.0269 & 0.0034 & 0.0216 & 0.0666 & 0.0244 & 0.0186 \\
+\texttt{snm\_hold\_norm} & 0.0263 & 0.0054 & 0.0261 & 0.0008 & 0.0650 & 0.0341 \\
+\texttt{iddq\_norm} & 0.0249 & 0.0034 & 0.0262 & 0.0080 & 0.0549 & 0.0322 \\
+\bottomrule
+\end{tabular}
+}
+\end{table}
+
+\subsection{Class-Specific Attributions}
+The class-disaggregated attribution pattern in Fig.~\ref{fig:shap_class} can be interpreted alongside the injected mechanisms:
+\begin{itemize}
+    \item \textbf{Class 1 (Resistive Opens):} Mean absolute contributions are 0.1414 for normalized swing, 0.1245 for read SNM, and 0.0988 for write delay. Reduced access-path drive is consistent with these features.
+    \item \textbf{Class 2 (Bridging Faults):} Write-delay attribution is 0.0750, swing/supply attribution 0.0666, and normalized-swing attribution 0.0526. Failed-transition sentinels and collapsed responses can contribute, so timing attribution must not be equated with a measured long switching delay.
+    \item \textbf{Class 3 ($V_{\text{th}}$ Storage Pair Drift):} Attributions of 0.1078 for write delay, 0.0650 for hold SNM, and 0.0549 for sampled current are consistent with latch changes. They do not independently validate a leakage mechanism.
+    \item \textbf{Class 4 ($V_{\text{th}}$ Access Pair Drift):} Read-SNM and swing contributions are 0.1159 and 0.0906, versus 0.0341 for hold SNM. This is consistent with stronger access-device influence during read. Off-state bias reduces, but does not universally eliminate, access-device effects on retention.
+\end{itemize}
+
+% ======================================================================
+
+\section{Stated Limitations}
+\label{sec:limits}
+The benchmark uses generic Level-1 device cards and heuristic global process shifts. The 30 configurations recur across the 45 operating corners, with symmetric threshold shifts and one defect at a time. The study covers variation across the sampled grid. Calibrated process models, independent device mismatch, asymmetric aging, extracted parasitics, and silicon measurements would extend that scope. In particular, sampled standby-current trajectories are nonmonotonic at several fixed-voltage settings, so a leakage-law interpretation would require settled-current and solver-tolerance checks.
+
+Classification assumes access to a matched healthy reference at each test corner. Healthy recall characterizes deterministic matches. An independent healthy population would be needed to estimate false alarms under mismatch. The feature-noise experiment measures refitted models, and deployment-only reference errors remain untested. Full-data classification can use information carried by fallback-coded delay, current, and SNM values. The converged-only result measures sensitivity to excluding rows marked as nonconverged.
+
+Internal-node SNM sweeps and picosecond timing fit characterization structures with analog access. Applying the method to a production array would require a reference-health check and measurement circuitry with characterized precision, routing, area, and test time. The screening checks used here cover the simulated operations. March-sequence coverage would require a separate study.
+
+% ======================================================================
+
+\section{Conclusion}
+\label{sec:conclusion}
+Reference normalization improves five-class SRAM fault diagnosis over the 45-corner simulation grid. RF accuracy increases from 75.11\% to 99.33\%, and its worst-corner accuracy rises from 50.00\% to 90.00\%. On rows marked converged, RF accuracy is 75.28\% with raw features and 99.70\% with the normalized feature set. The 5\,k$\Omega$ open comparisons show lower cross-corner variation in write delay and bitline swing at both injection sites, with residual read-SNM variation.
+
+The joint corner and parameter holdout yields 99.11\% accuracy, while accuracy on the weakest tested opens falls to 76.67\% in the $S_1$ parameter holdout. Testing independent healthy and faulty device realizations with a calibrated model would establish how these results carry over to a physical reference measurement.
+
+\balance
+\bibliographystyle{IEEEtran}
+\begin{thebibliography}{00}
+
+\bibitem{mukhopadhyay2005modeling}
+S.~Mukhopadhyay, H.~Mahmoodi, and K.~Roy, ``Modeling of failure probability and statistical design of SRAM array for yield enhancement in nanoscaled CMOS,'' \emph{IEEE Trans. Comput.-Aided Design Integr. Circuits Syst.}, vol.~24, no.~12, pp.~1859--1880, Dec. 2005, doi: 10.1109/TCAD.2005.852295.
+
+\bibitem{mukhopadhyay2007memories}
+S.~Mukhopadhyay, Q.~Chen, and K.~Roy, ``Memories in scaled technologies: A review of process induced failures, test methodologies, and fault tolerance,'' in \emph{Proc. IEEE 10th Design and Diagnostics of Electronic Circuits and Systems (DDECS)}, 2007, pp.~1--6, doi: 10.1109/DDECS.2007.4295256.
+
+\bibitem{vandegoor1993march}
+A.~J.~van de Goor, ``Using march tests to test SRAMs,'' \emph{IEEE Des. Test Comput.}, vol.~10, no.~1, pp.~8--14, Mar. 1993, doi: 10.1109/54.199799.
+
+\bibitem{vandegoor2000functional}
+A.~J.~van de Goor and Z.~Al-Ars, ``Functional memory faults: A formal notation and a taxonomy,'' in \emph{Proc. 18th IEEE VLSI Test Symp. (VTS)}, 2000, pp.~281--289, doi: 10.1109/VTEST.2000.843856.
+
+\bibitem{hamdioui2003dynamic}
+S.~Hamdioui, R.~Wadsworth, J.~Delos~Reyes, and A.~J.~van de Goor, ``Importance of dynamic faults for new SRAM technologies,'' in \emph{Proc. 8th IEEE Eur. Test Workshop (ETW)}, 2003, pp.~29--34, doi: 10.1109/ETW.2003.1231665.
+
+\bibitem{pavlov2004sram}
+A.~Pavlov, M.~Sachdev, and J.~Pineda~de~Gyvez, ``An SRAM weak cell fault model and a DFT technique with a programmable detection threshold,'' in \emph{Proc. IEEE Int. Test Conf. (ITC)}, 2004, pp.~1006--1015, doi: 10.1109/TEST.2004.1387366.
+
+\bibitem{sabade2004comparison}
+S.~S. Sabade and D.~M.~H. Walker, ``Comparison of effectiveness of current ratio and delta-IDDQ tests,'' in \emph{Proc. 17th Int. Conf. VLSI Design}, 2004, pp.~889--894, doi: 10.1109/ICVD.2004.1261043.
+
+\bibitem{seevinck1987static}
+E.~Seevinck, F.~J.~List, and J.~Lohstroh, ``Static-noise margin analysis of MOS SRAM cells,'' \emph{IEEE J. Solid-State Circuits}, vol.~SC-22, no.~5, pp.~748--754, Oct. 1987, doi: 10.1109/JSSC.1987.1052809.
+
+\bibitem{makris2018special}
+Y.~Makris, A.~Nahar, H.-G.~D.~Stratigopoulos, and M.~Hutner, ``Special session on machine learning: How will machine learning transform test?'' in \emph{Proc. IEEE 36th VLSI Test Symp. (VTS)}, 2018, pp.~1--9, doi: 10.1109/VTS.2018.8368667.
+
+\bibitem{amrouch2022machine}
+H.~Amrouch, K.~Chakrabarty, D.~Pfl\"uger, I.~Polian, M.~Sauer, and M.~Sonza~Reorda, ``Machine learning for test, diagnosis, post-silicon validation and yield optimization,'' in \emph{Proc. IEEE Eur. Test Symp. (ETS)}, 2022, pp.~1--6, doi: 10.1109/ETS54262.2022.9810416.
+
+\bibitem{venkatesan2024sram}
+C.~Venkatesan, Y.~Nirsanametla, K.~Sharma, and A.~Shrivastava, ``Deep learning based fault detection and classification in SRAM cells with data augmentation,'' in \emph{Proc. 10th Int. Conf. Adv. Comput. Commun. Syst. (ICACCS)}, 2024, pp.~2659--2663, doi: 10.1109/ICACCS60874.2024.10717291.
+
+\bibitem{pedregosa2011scikit}
+F.~Pedregosa, G.~Varoquaux, A.~Gramfort, V.~Michel, B.~Thirion, O.~Grisel, M.~Blondel, P.~Prettenhofer, R.~Weiss, V.~Dubourg, and J.~Vanderplas, ``Scikit-learn: Machine learning in Python,'' \emph{J. Mach. Learn. Res.}, vol.~12, pp.~2825--2830, Nov. 2011.
+
+\bibitem{lundberg2017unified}
+S.~M.~Lundberg and S.-I.~Lee, ``A unified approach to interpreting model predictions,'' in \emph{Proc. Adv. Neural Inf. Process. Syst. (NeurIPS)}, vol.~30, 2017, pp.~4765--4774.
+
+\end{thebibliography}
+
+\end{document}

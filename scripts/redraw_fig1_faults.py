@@ -1,13 +1,10 @@
 """Fig 1b: cross-corner dispersion of FAULT-class signatures, raw vs normalized.
 
-For every fault condition (class, target, severity) the same fault is simulated at
-15 PVT corners. We compute the coefficient of variation (CV, sample std, ddof=1)
-of each feature across those 15 corners, then average per fault class.
-Lower CV = the feature depends less on PVT.
+Compute sample coefficients of variation (ddof=1) across the available corners
+for each fault configuration, then average within each fault class.
 
 Run from the repo root:  python scripts/redraw_fig1_faults.py
-Reads:  data/sram_fault_dataset.csv     Writes: reports/figures/fig1b_fault_dispersion.png
-        reports/final_results/fault_feature_spread.csv
+Reads data/sram_fault_dataset.csv. Writes under reports/experiments/fault_dispersion.
 """
 from pathlib import Path
 import numpy as np
@@ -18,11 +15,12 @@ import matplotlib.pyplot as plt
 
 ROOT = Path(__file__).resolve().parent.parent
 DATA = ROOT / "data" / "sram_fault_dataset.csv"
-FIG = ROOT / "reports" / "figures" / "fig1b_fault_dispersion.png"
-CSV = ROOT / "reports" / "final_results" / "fault_feature_spread.csv"
+OUTPUT_DIR = ROOT / "reports" / "experiments" / "fault_dispersion"
+FIG = OUTPUT_DIR / "fault_dispersion.png"
+CSV = OUTPUT_DIR / "fault_feature_spread.csv"
 
 PAIRS = [  # (title, raw column, invariant column)
-    ("Standby leakage I_ddq", "i_ddq_uA", "iddq_norm"),
+    ("Sampled standby current", "i_ddq_uA", "iddq_norm"),
     ("Write time t_write", "t_write_ps", "t_write_norm"),
     ("Hold SNM", "snm_hold_v", "snm_hold_norm"),
     ("Sense voltage dV_BL", "dv_bl_strobe_mV", "dv_bl_norm"),
@@ -53,8 +51,7 @@ def main():
     per_class = (per_cond.groupby(["feature", "fault_class"])[["cv_raw_pct", "cv_inv_pct"]]
                  .mean().reset_index())
 
-    CSV.parent.mkdir(parents=True, exist_ok=True)
-    FIG.parent.mkdir(parents=True, exist_ok=True)
+    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     per_class.to_csv(CSV, index=False)
 
     fig, axes = plt.subplots(2, 2, figsize=(11, 8))
@@ -70,7 +67,7 @@ def main():
         ax.set_title(title)
         ax.grid(axis="y", ls="--", alpha=0.4)
     axes[0, 0].legend()
-    fig.suptitle("Fault-signature dispersion across 15 PVT corners (mean CV per fault class, ddof=1)")
+    fig.suptitle(f"Fault-signature dispersion across {df['corner_id'].nunique()} PVT corners")
     fig.tight_layout()
     fig.savefig(FIG, dpi=300)
     print(f"Saved {FIG}")

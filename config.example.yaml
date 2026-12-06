@@ -22,6 +22,22 @@ pvt_sweep:
   in_distribution:
     vdd_v: 1.0
     temperature_c: 27.0
+  process_corners:
+    - name: TT
+      nmos_vto_scale: 1.0
+      nmos_kp_scale: 1.0
+      pmos_vto_scale: 1.0
+      pmos_kp_scale: 1.0
+    - name: FF
+      nmos_vto_scale: 0.9
+      nmos_kp_scale: 1.1
+      pmos_vto_scale: 0.9
+      pmos_kp_scale: 1.1
+    - name: SS
+      nmos_vto_scale: 1.1
+      nmos_kp_scale: 0.9
+      pmos_vto_scale: 1.1
+      pmos_kp_scale: 0.9
 
 dataset:
   random_seed: 42
